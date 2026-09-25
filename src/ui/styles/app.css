@@ -400,3 +400,22 @@ input[type='range'].range--hot::-moz-range-progress { background: transparent; }
 .toast.is-error { background: var(--red); }
 
 footer.site-foot { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--rule); font-family: var(--mono); font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px 20px; }
+
+/* --------------------------------------------------------- saved sessions */
+.session-banner {
+  margin: 14px 0 4px; padding: 12px 14px; border: 1px solid var(--rule-strong); border-radius: var(--radius);
+  background: var(--paper-2); display: flex; align-items: center; justify-content: space-between; gap: 12px 18px;
+  color: var(--ink-2); box-shadow: var(--shadow);
+}
+.session-banner p { margin: 0; max-width: 68ch; font-size: 15.5px; overflow-wrap: anywhere; }
+.session-banner__actions { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
+.data-summary { color: var(--ink); overflow-wrap: anywhere; }
+.data-toggle { display: flex; align-items: flex-start; gap: 9px; color: var(--ink); cursor: pointer; }
+.data-toggle input { margin-top: 0.3em; accent-color: var(--ink); }
+.data-plain { margin-top: 8px; font-size: 15px; color: var(--muted); }
+.data-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#your-data { scroll-margin-top: 18px; }
+@media (max-width: 720px) {
+  .session-banner { align-items: stretch; flex-direction: column; }
+  .session-banner__actions { flex: 1 1 auto; }
+}

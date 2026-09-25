@@ -13,13 +13,62 @@ import { tokensSection } from './sections/tokens';
 import type { Store } from './store';
 import { isDark, toggleTheme } from './theme';
 
+function age(savedAt: number): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - savedAt) / 60_000));
+  if (minutes < 1) return 'less than a minute';
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+}
+
+function kilobytes(bytes: number): string { return `${fmtInt(bytes / 1024)} KB`; }
+
 export function mountApp(root: HTMLElement, store: Store): void {
   const themeBtn = h('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Toggle dark mode' }, isDark() ? 'Light' : 'Dark');
-  themeBtn.addEventListener('click', () => { toggleTheme(); themeBtn.textContent = isDark() ? 'Light' : 'Dark'; });
+  themeBtn.addEventListener('click', () => { toggleTheme(); themeBtn.textContent = isDark() ? 'Light' : 'Dark'; store.storageChanged(); });
 
   const masthead = h('header', { class: 'masthead' },
     h('div', null, h('a', { class: 'wordmark', href: '#', style: { textDecoration: 'none' } }, 'murmur', h('i')), h('div', { class: 'byline' }, 'a GPT the size of a paragraph')),
     h('div', { class: 'masthead__tools' }, themeBtn));
+
+  const resumeText = h('p');
+  const resumeBtn = h('button', { class: 'btn btn--primary btn--sm', type: 'button' }, 'Resume');
+  const freshBtn = h('button', { class: 'btn btn--sm', type: 'button' }, 'Start fresh');
+  const bannerClearBtn = h('button', { class: 'btn btn--ghost btn--danger btn--sm', type: 'button' }, 'Clear all data');
+  const sessionBanner = h('aside', { class: 'session-banner', role: 'status', hidden: true },
+    resumeText,
+    h('div', { class: 'session-banner__actions' }, resumeBtn, freshBtn, bannerClearBtn));
+  let bannerClearArmed = false;
+  let bannerClearTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const renderSessionBanner = () => {
+    const saved = store.state.savedSession;
+    sessionBanner.hidden = !store.state.showResumeBanner || !saved;
+    if (!saved) return;
+    resumeText.textContent = `Welcome back. Your model from ${age(saved.savedAt)} ago is still here: step ${fmtInt(saved.step)}, ${kilobytes(store.state.savedBytes)}, saved only on this device.`;
+  };
+  store.on('storage', renderSessionBanner);
+  resumeBtn.addEventListener('click', async () => {
+    resumeBtn.disabled = true; freshBtn.disabled = true;
+    const resumed = await store.resumeSavedSession();
+    resumeBtn.disabled = false; freshBtn.disabled = false;
+    if (!resumed) document.querySelector('#pick')?.scrollIntoView({ behavior: 'smooth' });
+  });
+  freshBtn.addEventListener('click', async () => {
+    freshBtn.disabled = true;
+    await store.startFresh();
+    freshBtn.disabled = false;
+  });
+  bannerClearBtn.addEventListener('click', async () => {
+    if (!bannerClearArmed) {
+      bannerClearArmed = true; bannerClearBtn.textContent = 'Clear everything?';
+      clearTimeout(bannerClearTimer);
+      bannerClearTimer = setTimeout(() => { bannerClearArmed = false; bannerClearBtn.textContent = 'Clear all data'; }, 5000);
+      return;
+    }
+    bannerClearBtn.disabled = true;
+    await store.clearAllDeviceData();
+  });
 
   const hero = h('div', { class: 'hero' },
     h('h1', null, 'A tiny GPT that ', h('em', null, 'learns to write'), ', right here, while you watch.'),
@@ -52,12 +101,14 @@ export function mountApp(root: HTMLElement, store: Store): void {
   });
 
   root.appendChild(h('div', { class: 'site' },
-    masthead, hero,
+    masthead, sessionBanner, hero,
     pickSection(store), tokensSection(store), learnSection(store), talkSection(store), insideSection(store), aboutSection(store),
-    h('footer', { class: 'site-foot' }, h('span', null, 'Murmur · Vedansh Kumar'), h('span', null, 'engine: llm.c port, MIT'), h('span', null, 'runs entirely on your device')),
+    h('footer', { class: 'site-foot' }, h('span', null, 'Murmur · Vedansh Kumar'), h('span', null, 'engine: llm.c port, MIT'), h('span', null, 'runs entirely on your device'), h('a', { href: '#your-data' }, 'your data')),
   ));
   root.appendChild(dock);
   root.appendChild(toast);
+
+  void store.initializeSessionStorage();
 
   // texts, then the device benchmark
   loadIndex().then((list) => {
