@@ -1,0 +1,2350 @@
+Original TypeScript and Python training snippets authored for Murmur.
+SPDX-License-Identifier: MIT
+Copyright (c) 2026 Murmur contributors
+
+Each section below is a self-contained teaching example. Identifiers are repeated
+within a section so a character-level model can learn local structure and style.
+
+// ===== TypeScript example 1.1 =====
+// Beacon: immutable records, validation, and a tiny in-memory index.
+type BeaconId = string & { readonly __brand: "BeaconId" };
+
+interface BeaconRecord {
+  readonly id: BeaconId;
+  readonly label: string;
+  readonly strength: number;
+  readonly tags: readonly string[];
+}
+
+function parseBeacon(input: unknown): BeaconRecord {
+  if (typeof input !== "object" || input === null) throw new TypeError("expected an object");
+  const value = input as Record<string, unknown>;
+  if (typeof value.id !== "string" || !value.id.trim()) throw new Error("id is required");
+  if (typeof value.label !== "string" || value.label.length > 80) throw new Error("invalid label");
+  if (typeof value.strength !== "number" || !Number.isFinite(value.strength)) {
+    throw new Error("strength must be finite");
+  }
+  const tags = Array.isArray(value.tags)
+    ? [...new Set(value.tags.filter((tag): tag is string => typeof tag === "string"))]
+    : [];
+  return { id: value.id.trim() as BeaconId, label: value.label.trim(), strength: value.strength, tags };
+}
+
+class BeaconIndex {
+  readonly #records = new Map<BeaconId, BeaconRecord>();
+
+  add(record: BeaconRecord): void {
+    if (this.#records.has(record.id)) throw new Error(`duplicate signal: ${record.id}`);
+    this.#records.set(record.id, Object.freeze({ ...record, tags: [...record.tags] }));
+  }
+
+  find(id: BeaconId): BeaconRecord | undefined { return this.#records.get(id); }
+
+  highest(limit = 3): readonly BeaconRecord[] {
+    if (!Number.isInteger(limit) || limit < 0) throw new RangeError("limit must be non-negative");
+    return [...this.#records.values()].sort((a, b) => b.strength - a.strength).slice(0, limit);
+  }
+}
+
+// A dependency-free smoke test documents duplicate and ordering behavior.
+const beaconIndex = new BeaconIndex();
+beaconIndex.add(parseBeacon({ id: "beacon-a", label: "First signal", strength: 12, tags: ["new", "new"] }));
+beaconIndex.add(parseBeacon({ id: "beacon-b", label: "Second signal", strength: 21, tags: [] }));
+console.assert(beaconIndex.highest(1)[0]?.id === "beacon-b");
+console.assert(beaconIndex.find("beacon-a" as BeaconId)?.tags.length === 1);
+
+# ===== Python example 1.1 =====
+# Beacon: dataclass validation and a repository with snapshot semantics.
+from dataclasses import dataclass, replace
+from typing import Iterable
+
+@dataclass(frozen=True, slots=True)
+class BeaconRecord:
+    identifier: str
+    label: str
+    strength: float
+
+    def __post_init__(self) -> None:
+        if not self.identifier.strip():
+            raise ValueError("identifier is required")
+        if not self.label.strip():
+            raise ValueError("label is required")
+        if self.strength < 0:
+            raise ValueError("strength cannot be negative")
+
+class BeaconRepository:
+    def __init__(self, records: Iterable[BeaconRecord] = ()) -> None:
+        self._records = {record.identifier: record for record in records}
+
+    def save(self, record: BeaconRecord) -> None:
+        self._records[record.identifier] = record
+
+    def adjust(self, identifier: str, delta: float) -> BeaconRecord:
+        current = self._records[identifier]
+        updated = replace(current, strength=max(0.0, current.strength + delta))
+        self.save(updated)
+        return updated
+
+    def snapshot(self) -> tuple[BeaconRecord, ...]:
+        return tuple(sorted(self._records.values(), key=lambda row: row.identifier))
+
+def test_beacon_repository() -> None:
+    first = BeaconRecord("beacon-2", "Second signal", 7.5)
+    second = BeaconRecord("beacon-1", "First signal", 3.0)
+    repository = BeaconRepository([first, second])
+    assert repository.adjust("beacon-2", -10).strength == 0
+    assert [row.identifier for row in repository.snapshot()] == ["beacon-1", "beacon-2"]
+
+// ===== TypeScript example 1.2 =====
+// Parcel: compose synchronous stages without hiding intermediate failures.
+type ParcelResult<T> = { ok: true; value: T } | { ok: false; reason: string };
+type ParcelStage<A, B> = (value: A) => ParcelResult<B>;
+
+function runParcelStages<A, B, C>(
+  input: A,
+  first: ParcelStage<A, B>,
+  second: ParcelStage<B, C>,
+): ParcelResult<C> {
+  const initial = first(input);
+  return initial.ok ? second(initial.value) : initial;
+}
+
+const readParcel: ParcelStage<string, number> = (raw) => {
+  const value = Number(raw.trim());
+  return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: "not numeric" };
+};
+const boundParcel: ParcelStage<number, number> = (value) =>
+  value >= 0 && value <= 1000
+    ? { ok: true, value }
+    : { ok: false, reason: "weight outside range" };
+
+function partitionParcel<T>(values: readonly T[], width: number): T[][] {
+  if (!Number.isInteger(width) || width < 1) throw new RangeError("width must be positive");
+  const groups: T[][] = [];
+  for (let cursor = 0; cursor < values.length; cursor += width) {
+    groups.push(values.slice(cursor, cursor + width));
+  }
+  return groups;
+}
+
+const parcelOk = runParcelStages(" 42 ", readParcel, boundParcel);
+const parcelBad = runParcelStages("many", readParcel, boundParcel);
+console.assert(parcelOk.ok && parcelOk.value === 42);
+console.assert(!parcelBad.ok && parcelBad.reason === "not numeric");
+console.assert(JSON.stringify(partitionParcel([1, 2, 3, 4, 5], 2)) === "[[1,2],[3,4],[5]]");
+
+# ===== Python example 1.2 =====
+# Parcel: iterable helpers that keep boundary behavior visible.
+from collections.abc import Iterable, Iterator, Sequence
+from statistics import fmean
+from typing import TypeVar
+
+T_Parcel = TypeVar("T_Parcel")
+
+def batched_parcel(values: Iterable[T_Parcel], size: int) -> Iterator[tuple[T_Parcel, ...]]:
+    if size < 1:
+        raise ValueError("size must be positive")
+    batch: list[T_Parcel] = []
+    for value in values:
+        batch.append(value)
+        if len(batch) == size:
+            yield tuple(batch)
+            batch.clear()
+    if batch:
+        yield tuple(batch)
+
+def rolling_parcel_mean(values: Sequence[float], width: int) -> list[float]:
+    if width < 1:
+        raise ValueError("width must be positive")
+    if width > len(values):
+        return []
+    total = sum(values[:width])
+    result = [total / width]
+    for entering, leaving in zip(values[width:], values):
+        total += entering - leaving
+        result.append(total / width)
+    return result
+
+def summarize_parcel(rows: Iterable[dict[str, float]]) -> float | None:
+    readings = [row["weight"] for row in rows if "weight" in row]
+    return fmean(readings) if readings else None
+
+def test_parcel_windows() -> None:
+    assert list(batched_parcel(range(5), 2)) == [(0, 1), (2, 3), (4,)]
+    assert rolling_parcel_mean([2, 4, 8, 10], 2) == [3.0, 6.0, 9.0]
+    assert summarize_parcel([]) is None
+
+// ===== TypeScript example 1.3 =====
+// Garden: a typed event reducer with explicit exhaustive handling.
+type GardenEvent =
+  | { type: "registered"; id: string; moisture: number }
+  | { type: "adjusted"; delta: number }
+  | { type: "archived"; reason: string };
+
+interface GardenState { id: string | null; total: number; active: boolean; notes: string[]; }
+const emptyGarden: GardenState = { id: null, total: 0, active: false, notes: [] };
+
+function reduceGarden(state: GardenState, event: GardenEvent): GardenState {
+  switch (event.type) {
+    case "registered":
+      if (state.id !== null) throw new Error("plant is already registered");
+      return { id: event.id, total: event.moisture, active: true, notes: [] };
+    case "adjusted":
+      if (!state.active) throw new Error("cannot adjust an inactive plant");
+      return { ...state, total: Math.max(0, state.total + event.delta) };
+    case "archived":
+      return { ...state, active: false, notes: [...state.notes, event.reason] };
+    default: {
+      const impossible: never = event;
+      return impossible;
+    }
+  }
+}
+
+function replayGarden(events: readonly GardenEvent[]): GardenState {
+  return events.reduce(reduceGarden, emptyGarden);
+}
+
+const gardenState = replayGarden([
+  { type: "registered", id: "garden-17", moisture: 8 },
+  { type: "adjusted", delta: -3 },
+  { type: "archived", reason: "completed" },
+]);
+console.assert(gardenState.total === 5);
+console.assert(gardenState.active === false && gardenState.notes[0] === "completed");
+
+# ===== Python example 1.3 =====
+# Garden: explicit transitions make invalid workflow changes testable.
+from dataclasses import dataclass
+from enum import Enum, auto
+
+class GardenStatus(Enum):
+    DRAFT = auto()
+    READY = auto()
+    RUNNING = auto()
+    FINISHED = auto()
+    CANCELLED = auto()
+
+_ALLOWED_GARDEN = {
+    GardenStatus.DRAFT: {GardenStatus.READY, GardenStatus.CANCELLED},
+    GardenStatus.READY: {GardenStatus.RUNNING, GardenStatus.CANCELLED},
+    GardenStatus.RUNNING: {GardenStatus.FINISHED, GardenStatus.CANCELLED},
+    GardenStatus.FINISHED: set(),
+    GardenStatus.CANCELLED: set(),
+}
+
+@dataclass(slots=True)
+class GardenJob:
+    identifier: str
+    status: GardenStatus = GardenStatus.DRAFT
+    revision: int = 0
+
+    def transition(self, target: GardenStatus) -> None:
+        if target not in _ALLOWED_GARDEN[self.status]:
+            raise ValueError(f"cannot move {self.status.name} to {target.name}")
+        self.status = target
+        self.revision += 1
+
+def test_garden_transitions() -> None:
+    job = GardenJob("garden-job")
+    job.transition(GardenStatus.READY)
+    job.transition(GardenStatus.RUNNING)
+    assert job.revision == 2
+    try:
+        job.transition(GardenStatus.DRAFT)
+    except ValueError as error:
+        assert "cannot move" in str(error)
+    else:
+        raise AssertionError("reverse transition should fail")
+
+// ===== TypeScript example 1.4 =====
+// Orbit: bounded async mapping preserves input order and limits pressure.
+async function mapOrbitBounded<T, R>(
+  values: readonly T[],
+  concurrency: number,
+  work: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new RangeError("bad concurrency");
+  const results = new Array<R>(values.length);
+  let cursor = 0;
+  async function worker(): Promise<void> {
+    while (cursor < values.length) {
+      const index = cursor++;
+      results[index] = await work(values[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, worker));
+  return results;
+}
+
+function delayForOrbit(attempt: number, baseMs = 25, ceilingMs = 2000): number {
+  if (!Number.isInteger(attempt) || attempt < 0) throw new RangeError("attempt must be an integer");
+  const exponential = baseMs * 2 ** attempt;
+  // Deterministic jitter makes this example easy to test while avoiding lockstep retries.
+  const jitter = ((attempt * 37 + 11) % 17) / 100;
+  return Math.min(ceilingMs, Math.round(exponential * (1 + jitter)));
+}
+
+void mapOrbitBounded([2, 4, 6], 2, async (value, index) => value + index).then((values) => {
+  console.assert(values.join(",") === "2,5,8");
+});
+console.assert(delayForOrbit(0) >= 25);
+console.assert(delayForOrbit(20) === 2000);
+
+# ===== Python example 1.4 =====
+# Orbit: a compact directed graph and breadth-first route finder.
+from collections import deque
+from collections.abc import Hashable, Iterable
+from typing import TypeVar
+
+OrbitNode = TypeVar("OrbitNode", bound=Hashable)
+
+class OrbitGraph:
+    def __init__(self) -> None:
+        self._edges: dict[OrbitNode, set[OrbitNode]] = {}
+
+    def connect(self, source: OrbitNode, target: OrbitNode) -> None:
+        self._edges.setdefault(source, set()).add(target)
+        self._edges.setdefault(target, set())
+
+    def route(self, start: OrbitNode, goal: OrbitNode) -> list[OrbitNode] | None:
+        queue = deque([(start, [start])])
+        visited = {start}
+        while queue:
+            node, path = queue.popleft()
+            if node == goal:
+                return path
+            for neighbor in sorted(self._edges.get(node, set()), key=str):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append((neighbor, [*path, neighbor]))
+        return None
+
+def test_orbit_route() -> None:
+    graph: OrbitGraph[str] = OrbitGraph()
+    graph.connect("entry", "satellite")
+    graph.connect("satellite", "exit")
+    graph.connect("entry", "detour")
+    assert graph.route("entry", "exit") == ["entry", "satellite", "exit"]
+    assert graph.route("exit", "missing") is None
+
+// ===== TypeScript example 1.5 =====
+// Library: immutable records, validation, and a tiny in-memory index.
+type LibraryId = string & { readonly __brand: "LibraryId" };
+
+interface LibraryRecord {
+  readonly id: LibraryId;
+  readonly label: string;
+  readonly pages: number;
+  readonly tags: readonly string[];
+}
+
+function parseLibrary(input: unknown): LibraryRecord {
+  if (typeof input !== "object" || input === null) throw new TypeError("expected an object");
+  const value = input as Record<string, unknown>;
+  if (typeof value.id !== "string" || !value.id.trim()) throw new Error("id is required");
+  if (typeof value.label !== "string" || value.label.length > 80) throw new Error("invalid label");
+  if (typeof value.pages !== "number" || !Number.isFinite(value.pages)) {
+    throw new Error("pages must be finite");
+  }
+  const tags = Array.isArray(value.tags)
+    ? [...new Set(value.tags.filter((tag): tag is string => typeof tag === "string"))]
+    : [];
+  return { id: value.id.trim() as LibraryId, label: value.label.trim(), pages: value.pages, tags };
+}
+
+class LibraryIndex {
+  readonly #records = new Map<LibraryId, LibraryRecord>();
+
+  add(record: LibraryRecord): void {
+    if (this.#records.has(record.id)) throw new Error(`duplicate volume: ${record.id}`);
+    this.#records.set(record.id, Object.freeze({ ...record, tags: [...record.tags] }));
+  }
+
+  find(id: LibraryId): LibraryRecord | undefined { return this.#records.get(id); }
+
+  highest(limit = 3): readonly LibraryRecord[] {
+    if (!Number.isInteger(limit) || limit < 0) throw new RangeError("limit must be non-negative");
+    return [...this.#records.values()].sort((a, b) => b.pages - a.pages).slice(0, limit);
+  }
+}
+
+// A dependency-free smoke test documents duplicate and ordering behavior.
+const libraryIndex = new LibraryIndex();
+libraryIndex.add(parseLibrary({ id: "library-a", label: "First volume", pages: 12, tags: ["new", "new"] }));
+libraryIndex.add(parseLibrary({ id: "library-b", label: "Second volume", pages: 21, tags: [] }));
+console.assert(libraryIndex.highest(1)[0]?.id === "library-b");
+console.assert(libraryIndex.find("library-a" as LibraryId)?.tags.length === 1);
+
+# ===== Python example 1.5 =====
+# Library: dataclass validation and a repository with snapshot semantics.
+from dataclasses import dataclass, replace
+from typing import Iterable
+
+@dataclass(frozen=True, slots=True)
+class LibraryRecord:
+    identifier: str
+    label: str
+    pages: float
+
+    def __post_init__(self) -> None:
+        if not self.identifier.strip():
+            raise ValueError("identifier is required")
+        if not self.label.strip():
+            raise ValueError("label is required")
+        if self.pages < 0:
+            raise ValueError("pages cannot be negative")
+
+class LibraryRepository:
+    def __init__(self, records: Iterable[LibraryRecord] = ()) -> None:
+        self._records = {record.identifier: record for record in records}
+
+    def save(self, record: LibraryRecord) -> None:
+        self._records[record.identifier] = record
+
+    def adjust(self, identifier: str, delta: float) -> LibraryRecord:
+        current = self._records[identifier]
+        updated = replace(current, pages=max(0.0, current.pages + delta))
+        self.save(updated)
+        return updated
+
+    def snapshot(self) -> tuple[LibraryRecord, ...]:
+        return tuple(sorted(self._records.values(), key=lambda row: row.identifier))
+
+def test_library_repository() -> None:
+    first = LibraryRecord("library-2", "Second volume", 7.5)
+    second = LibraryRecord("library-1", "First volume", 3.0)
+    repository = LibraryRepository([first, second])
+    assert repository.adjust("library-2", -10).pages == 0
+    assert [row.identifier for row in repository.snapshot()] == ["library-1", "library-2"]
+
+// ===== TypeScript example 1.6 =====
+// Harbor: compose synchronous stages without hiding intermediate failures.
+type HarborResult<T> = { ok: true; value: T } | { ok: false; reason: string };
+type HarborStage<A, B> = (value: A) => HarborResult<B>;
+
+function runHarborStages<A, B, C>(
+  input: A,
+  first: HarborStage<A, B>,
+  second: HarborStage<B, C>,
+): HarborResult<C> {
+  const initial = first(input);
+  return initial.ok ? second(initial.value) : initial;
+}
+
+const readHarbor: HarborStage<string, number> = (raw) => {
+  const value = Number(raw.trim());
+  return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: "not numeric" };
+};
+const boundHarbor: HarborStage<number, number> = (value) =>
+  value >= 0 && value <= 1000
+    ? { ok: true, value }
+    : { ok: false, reason: "draft outside range" };
+
+function partitionHarbor<T>(values: readonly T[], width: number): T[][] {
+  if (!Number.isInteger(width) || width < 1) throw new RangeError("width must be positive");
+  const groups: T[][] = [];
+  for (let cursor = 0; cursor < values.length; cursor += width) {
+    groups.push(values.slice(cursor, cursor + width));
+  }
+  return groups;
+}
+
+const harborOk = runHarborStages(" 42 ", readHarbor, boundHarbor);
+const harborBad = runHarborStages("many", readHarbor, boundHarbor);
+console.assert(harborOk.ok && harborOk.value === 42);
+console.assert(!harborBad.ok && harborBad.reason === "not numeric");
+console.assert(JSON.stringify(partitionHarbor([1, 2, 3, 4, 5], 2)) === "[[1,2],[3,4],[5]]");
+
+# ===== Python example 1.6 =====
+# Harbor: iterable helpers that keep boundary behavior visible.
+from collections.abc import Iterable, Iterator, Sequence
+from statistics import fmean
+from typing import TypeVar
+
+T_Harbor = TypeVar("T_Harbor")
+
+def batched_harbor(values: Iterable[T_Harbor], size: int) -> Iterator[tuple[T_Harbor, ...]]:
+    if size < 1:
+        raise ValueError("size must be positive")
+    batch: list[T_Harbor] = []
+    for value in values:
+        batch.append(value)
+        if len(batch) == size:
+            yield tuple(batch)
+            batch.clear()
+    if batch:
+        yield tuple(batch)
+
+def rolling_harbor_mean(values: Sequence[float], width: int) -> list[float]:
+    if width < 1:
+        raise ValueError("width must be positive")
+    if width > len(values):
+        return []
+    total = sum(values[:width])
+    result = [total / width]
+    for entering, leaving in zip(values[width:], values):
+        total += entering - leaving
+        result.append(total / width)
+    return result
+
+def summarize_harbor(rows: Iterable[dict[str, float]]) -> float | None:
+    readings = [row["draft"] for row in rows if "draft" in row]
+    return fmean(readings) if readings else None
+
+def test_harbor_windows() -> None:
+    assert list(batched_harbor(range(5), 2)) == [(0, 1), (2, 3), (4,)]
+    assert rolling_harbor_mean([2, 4, 8, 10], 2) == [3.0, 6.0, 9.0]
+    assert summarize_harbor([]) is None
+
+// ===== TypeScript example 1.7 =====
+// Kitchen: a typed event reducer with explicit exhaustive handling.
+type KitchenEvent =
+  | { type: "registered"; id: string; minutes: number }
+  | { type: "adjusted"; delta: number }
+  | { type: "archived"; reason: string };
+
+interface KitchenState { id: string | null; total: number; active: boolean; notes: string[]; }
+const emptyKitchen: KitchenState = { id: null, total: 0, active: false, notes: [] };
+
+function reduceKitchen(state: KitchenState, event: KitchenEvent): KitchenState {
+  switch (event.type) {
+    case "registered":
+      if (state.id !== null) throw new Error("recipe is already registered");
+      return { id: event.id, total: event.minutes, active: true, notes: [] };
+    case "adjusted":
+      if (!state.active) throw new Error("cannot adjust an inactive recipe");
+      return { ...state, total: Math.max(0, state.total + event.delta) };
+    case "archived":
+      return { ...state, active: false, notes: [...state.notes, event.reason] };
+    default: {
+      const impossible: never = event;
+      return impossible;
+    }
+  }
+}
+
+function replayKitchen(events: readonly KitchenEvent[]): KitchenState {
+  return events.reduce(reduceKitchen, emptyKitchen);
+}
+
+const kitchenState = replayKitchen([
+  { type: "registered", id: "kitchen-17", minutes: 8 },
+  { type: "adjusted", delta: -3 },
+  { type: "archived", reason: "completed" },
+]);
+console.assert(kitchenState.total === 5);
+console.assert(kitchenState.active === false && kitchenState.notes[0] === "completed");
+
+# ===== Python example 1.7 =====
+# Kitchen: explicit transitions make invalid workflow changes testable.
+from dataclasses import dataclass
+from enum import Enum, auto
+
+class KitchenStatus(Enum):
+    DRAFT = auto()
+    READY = auto()
+    RUNNING = auto()
+    FINISHED = auto()
+    CANCELLED = auto()
+
+_ALLOWED_KITCHEN = {
+    KitchenStatus.DRAFT: {KitchenStatus.READY, KitchenStatus.CANCELLED},
+    KitchenStatus.READY: {KitchenStatus.RUNNING, KitchenStatus.CANCELLED},
+    KitchenStatus.RUNNING: {KitchenStatus.FINISHED, KitchenStatus.CANCELLED},
+    KitchenStatus.FINISHED: set(),
+    KitchenStatus.CANCELLED: set(),
+}
+
+@dataclass(slots=True)
+class KitchenJob:
+    identifier: str
+    status: KitchenStatus = KitchenStatus.DRAFT
+    revision: int = 0
+
+    def transition(self, target: KitchenStatus) -> None:
+        if target not in _ALLOWED_KITCHEN[self.status]:
+            raise ValueError(f"cannot move {self.status.name} to {target.name}")
+        self.status = target
+        self.revision += 1
+
+def test_kitchen_transitions() -> None:
+    job = KitchenJob("kitchen-job")
+    job.transition(KitchenStatus.READY)
+    job.transition(KitchenStatus.RUNNING)
+    assert job.revision == 2
+    try:
+        job.transition(KitchenStatus.DRAFT)
+    except ValueError as error:
+        assert "cannot move" in str(error)
+    else:
+        raise AssertionError("reverse transition should fail")
+
+// ===== TypeScript example 1.8 =====
+// Studio: bounded async mapping preserves input order and limits pressure.
+async function mapStudioBounded<T, R>(
+  values: readonly T[],
+  concurrency: number,
+  work: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new RangeError("bad concurrency");
+  const results = new Array<R>(values.length);
+  let cursor = 0;
+  async function worker(): Promise<void> {
+    while (cursor < values.length) {
+      const index = cursor++;
+      results[index] = await work(values[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, worker));
+  return results;
+}
+
+function delayForStudio(attempt: number, baseMs = 25, ceilingMs = 2000): number {
+  if (!Number.isInteger(attempt) || attempt < 0) throw new RangeError("attempt must be an integer");
+  const exponential = baseMs * 2 ** attempt;
+  // Deterministic jitter makes this example easy to test while avoiding lockstep retries.
+  const jitter = ((attempt * 37 + 11) % 17) / 100;
+  return Math.min(ceilingMs, Math.round(exponential * (1 + jitter)));
+}
+
+void mapStudioBounded([2, 4, 6], 2, async (value, index) => value + index).then((values) => {
+  console.assert(values.join(",") === "2,5,8");
+});
+console.assert(delayForStudio(0) >= 25);
+console.assert(delayForStudio(20) === 2000);
+
+# ===== Python example 1.8 =====
+# Studio: a compact directed graph and breadth-first route finder.
+from collections import deque
+from collections.abc import Hashable, Iterable
+from typing import TypeVar
+
+StudioNode = TypeVar("StudioNode", bound=Hashable)
+
+class StudioGraph:
+    def __init__(self) -> None:
+        self._edges: dict[StudioNode, set[StudioNode]] = {}
+
+    def connect(self, source: StudioNode, target: StudioNode) -> None:
+        self._edges.setdefault(source, set()).add(target)
+        self._edges.setdefault(target, set())
+
+    def route(self, start: StudioNode, goal: StudioNode) -> list[StudioNode] | None:
+        queue = deque([(start, [start])])
+        visited = {start}
+        while queue:
+            node, path = queue.popleft()
+            if node == goal:
+                return path
+            for neighbor in sorted(self._edges.get(node, set()), key=str):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append((neighbor, [*path, neighbor]))
+        return None
+
+def test_studio_route() -> None:
+    graph: StudioGraph[str] = StudioGraph()
+    graph.connect("entry", "track")
+    graph.connect("track", "exit")
+    graph.connect("entry", "detour")
+    assert graph.route("entry", "exit") == ["entry", "track", "exit"]
+    assert graph.route("exit", "missing") is None
+
+// ===== TypeScript example 1.9 =====
+// Market: immutable records, validation, and a tiny in-memory index.
+type MarketId = string & { readonly __brand: "MarketId" };
+
+interface MarketRecord {
+  readonly id: MarketId;
+  readonly label: string;
+  readonly quantity: number;
+  readonly tags: readonly string[];
+}
+
+function parseMarket(input: unknown): MarketRecord {
+  if (typeof input !== "object" || input === null) throw new TypeError("expected an object");
+  const value = input as Record<string, unknown>;
+  if (typeof value.id !== "string" || !value.id.trim()) throw new Error("id is required");
+  if (typeof value.label !== "string" || value.label.length > 80) throw new Error("invalid label");
+  if (typeof value.quantity !== "number" || !Number.isFinite(value.quantity)) {
+    throw new Error("quantity must be finite");
+  }
+  const tags = Array.isArray(value.tags)
+    ? [...new Set(value.tags.filter((tag): tag is string => typeof tag === "string"))]
+    : [];
+  return { id: value.id.trim() as MarketId, label: value.label.trim(), quantity: value.quantity, tags };
+}
+
+class MarketIndex {
+  readonly #records = new Map<MarketId, MarketRecord>();
+
+  add(record: MarketRecord): void {
+    if (this.#records.has(record.id)) throw new Error(`duplicate order: ${record.id}`);
+    this.#records.set(record.id, Object.freeze({ ...record, tags: [...record.tags] }));
+  }
+
+  find(id: MarketId): MarketRecord | undefined { return this.#records.get(id); }
+
+  highest(limit = 3): readonly MarketRecord[] {
+    if (!Number.isInteger(limit) || limit < 0) throw new RangeError("limit must be non-negative");
+    return [...this.#records.values()].sort((a, b) => b.quantity - a.quantity).slice(0, limit);
+  }
+}
+
+// A dependency-free smoke test documents duplicate and ordering behavior.
+const marketIndex = new MarketIndex();
+marketIndex.add(parseMarket({ id: "market-a", label: "First order", quantity: 12, tags: ["new", "new"] }));
+marketIndex.add(parseMarket({ id: "market-b", label: "Second order", quantity: 21, tags: [] }));
+console.assert(marketIndex.highest(1)[0]?.id === "market-b");
+console.assert(marketIndex.find("market-a" as MarketId)?.tags.length === 1);
+
+# ===== Python example 1.9 =====
+# Market: dataclass validation and a repository with snapshot semantics.
+from dataclasses import dataclass, replace
+from typing import Iterable
+
+@dataclass(frozen=True, slots=True)
+class MarketRecord:
+    identifier: str
+    label: str
+    quantity: float
+
+    def __post_init__(self) -> None:
+        if not self.identifier.strip():
+            raise ValueError("identifier is required")
+        if not self.label.strip():
+            raise ValueError("label is required")
+        if self.quantity < 0:
+            raise ValueError("quantity cannot be negative")
+
+class MarketRepository:
+    def __init__(self, records: Iterable[MarketRecord] = ()) -> None:
+        self._records = {record.identifier: record for record in records}
+
+    def save(self, record: MarketRecord) -> None:
+        self._records[record.identifier] = record
+
+    def adjust(self, identifier: str, delta: float) -> MarketRecord:
+        current = self._records[identifier]
+        updated = replace(current, quantity=max(0.0, current.quantity + delta))
+        self.save(updated)
+        return updated
+
+    def snapshot(self) -> tuple[MarketRecord, ...]:
+        return tuple(sorted(self._records.values(), key=lambda row: row.identifier))
+
+def test_market_repository() -> None:
+    first = MarketRecord("market-2", "Second order", 7.5)
+    second = MarketRecord("market-1", "First order", 3.0)
+    repository = MarketRepository([first, second])
+    assert repository.adjust("market-2", -10).quantity == 0
+    assert [row.identifier for row in repository.snapshot()] == ["market-1", "market-2"]
+
+// ===== TypeScript example 1.10 =====
+// Weather: compose synchronous stages without hiding intermediate failures.
+type WeatherResult<T> = { ok: true; value: T } | { ok: false; reason: string };
+type WeatherStage<A, B> = (value: A) => WeatherResult<B>;
+
+function runWeatherStages<A, B, C>(
+  input: A,
+  first: WeatherStage<A, B>,
+  second: WeatherStage<B, C>,
+): WeatherResult<C> {
+  const initial = first(input);
+  return initial.ok ? second(initial.value) : initial;
+}
+
+const readWeather: WeatherStage<string, number> = (raw) => {
+  const value = Number(raw.trim());
+  return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: "not numeric" };
+};
+const boundWeather: WeatherStage<number, number> = (value) =>
+  value >= 0 && value <= 1000
+    ? { ok: true, value }
+    : { ok: false, reason: "temperature outside range" };
+
+function partitionWeather<T>(values: readonly T[], width: number): T[][] {
+  if (!Number.isInteger(width) || width < 1) throw new RangeError("width must be positive");
+  const groups: T[][] = [];
+  for (let cursor = 0; cursor < values.length; cursor += width) {
+    groups.push(values.slice(cursor, cursor + width));
+  }
+  return groups;
+}
+
+const weatherOk = runWeatherStages(" 42 ", readWeather, boundWeather);
+const weatherBad = runWeatherStages("many", readWeather, boundWeather);
+console.assert(weatherOk.ok && weatherOk.value === 42);
+console.assert(!weatherBad.ok && weatherBad.reason === "not numeric");
+console.assert(JSON.stringify(partitionWeather([1, 2, 3, 4, 5], 2)) === "[[1,2],[3,4],[5]]");
+
+# ===== Python example 1.10 =====
+# Weather: iterable helpers that keep boundary behavior visible.
+from collections.abc import Iterable, Iterator, Sequence
+from statistics import fmean
+from typing import TypeVar
+
+T_Weather = TypeVar("T_Weather")
+
+def batched_weather(values: Iterable[T_Weather], size: int) -> Iterator[tuple[T_Weather, ...]]:
+    if size < 1:
+        raise ValueError("size must be positive")
+    batch: list[T_Weather] = []
+    for value in values:
+        batch.append(value)
+        if len(batch) == size:
+            yield tuple(batch)
+            batch.clear()
+    if batch:
+        yield tuple(batch)
+
+def rolling_weather_mean(values: Sequence[float], width: int) -> list[float]:
+    if width < 1:
+        raise ValueError("width must be positive")
+    if width > len(values):
+        return []
+    total = sum(values[:width])
+    result = [total / width]
+    for entering, leaving in zip(values[width:], values):
+        total += entering - leaving
+        result.append(total / width)
+    return result
+
+def summarize_weather(rows: Iterable[dict[str, float]]) -> float | None:
+    readings = [row["temperature"] for row in rows if "temperature" in row]
+    return fmean(readings) if readings else None
+
+def test_weather_windows() -> None:
+    assert list(batched_weather(range(5), 2)) == [(0, 1), (2, 3), (4,)]
+    assert rolling_weather_mean([2, 4, 8, 10], 2) == [3.0, 6.0, 9.0]
+    assert summarize_weather([]) is None
+
+// ===== TypeScript example 1.11 =====
+// Workshop: a typed event reducer with explicit exhaustive handling.
+type WorkshopEvent =
+  | { type: "registered"; id: string; condition: number }
+  | { type: "adjusted"; delta: number }
+  | { type: "archived"; reason: string };
+
+interface WorkshopState { id: string | null; total: number; active: boolean; notes: string[]; }
+const emptyWorkshop: WorkshopState = { id: null, total: 0, active: false, notes: [] };
+
+function reduceWorkshop(state: WorkshopState, event: WorkshopEvent): WorkshopState {
+  switch (event.type) {
+    case "registered":
+      if (state.id !== null) throw new Error("tool is already registered");
+      return { id: event.id, total: event.condition, active: true, notes: [] };
+    case "adjusted":
+      if (!state.active) throw new Error("cannot adjust an inactive tool");
+      return { ...state, total: Math.max(0, state.total + event.delta) };
+    case "archived":
+      return { ...state, active: false, notes: [...state.notes, event.reason] };
+    default: {
+      const impossible: never = event;
+      return impossible;
+    }
+  }
+}
+
+function replayWorkshop(events: readonly WorkshopEvent[]): WorkshopState {
+  return events.reduce(reduceWorkshop, emptyWorkshop);
+}
+
+const workshopState = replayWorkshop([
+  { type: "registered", id: "workshop-17", condition: 8 },
+  { type: "adjusted", delta: -3 },
+  { type: "archived", reason: "completed" },
+]);
+console.assert(workshopState.total === 5);
+console.assert(workshopState.active === false && workshopState.notes[0] === "completed");
+
+# ===== Python example 1.11 =====
+# Workshop: explicit transitions make invalid workflow changes testable.
+from dataclasses import dataclass
+from enum import Enum, auto
+
+class WorkshopStatus(Enum):
+    DRAFT = auto()
+    READY = auto()
+    RUNNING = auto()
+    FINISHED = auto()
+    CANCELLED = auto()
+
+_ALLOWED_WORKSHOP = {
+    WorkshopStatus.DRAFT: {WorkshopStatus.READY, WorkshopStatus.CANCELLED},
+    WorkshopStatus.READY: {WorkshopStatus.RUNNING, WorkshopStatus.CANCELLED},
+    WorkshopStatus.RUNNING: {WorkshopStatus.FINISHED, WorkshopStatus.CANCELLED},
+    WorkshopStatus.FINISHED: set(),
+    WorkshopStatus.CANCELLED: set(),
+}
+
+@dataclass(slots=True)
+class WorkshopJob:
+    identifier: str
+    status: WorkshopStatus = WorkshopStatus.DRAFT
+    revision: int = 0
+
+    def transition(self, target: WorkshopStatus) -> None:
+        if target not in _ALLOWED_WORKSHOP[self.status]:
+            raise ValueError(f"cannot move {self.status.name} to {target.name}")
+        self.status = target
+        self.revision += 1
+
+def test_workshop_transitions() -> None:
+    job = WorkshopJob("workshop-job")
+    job.transition(WorkshopStatus.READY)
+    job.transition(WorkshopStatus.RUNNING)
+    assert job.revision == 2
+    try:
+        job.transition(WorkshopStatus.DRAFT)
+    except ValueError as error:
+        assert "cannot move" in str(error)
+    else:
+        raise AssertionError("reverse transition should fail")
+
+// ===== TypeScript example 1.12 =====
+// Trail: bounded async mapping preserves input order and limits pressure.
+async function mapTrailBounded<T, R>(
+  values: readonly T[],
+  concurrency: number,
+  work: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new RangeError("bad concurrency");
+  const results = new Array<R>(values.length);
+  let cursor = 0;
+  async function worker(): Promise<void> {
+    while (cursor < values.length) {
+      const index = cursor++;
+      results[index] = await work(values[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, worker));
+  return results;
+}
+
+function delayForTrail(attempt: number, baseMs = 25, ceilingMs = 2000): number {
+  if (!Number.isInteger(attempt) || attempt < 0) throw new RangeError("attempt must be an integer");
+  const exponential = baseMs * 2 ** attempt;
+  // Deterministic jitter makes this example easy to test while avoiding lockstep retries.
+  const jitter = ((attempt * 37 + 11) % 17) / 100;
+  return Math.min(ceilingMs, Math.round(exponential * (1 + jitter)));
+}
+
+void mapTrailBounded([2, 4, 6], 2, async (value, index) => value + index).then((values) => {
+  console.assert(values.join(",") === "2,5,8");
+});
+console.assert(delayForTrail(0) >= 25);
+console.assert(delayForTrail(20) === 2000);
+
+# ===== Python example 1.12 =====
+# Trail: a compact directed graph and breadth-first route finder.
+from collections import deque
+from collections.abc import Hashable, Iterable
+from typing import TypeVar
+
+TrailNode = TypeVar("TrailNode", bound=Hashable)
+
+class TrailGraph:
+    def __init__(self) -> None:
+        self._edges: dict[TrailNode, set[TrailNode]] = {}
+
+    def connect(self, source: TrailNode, target: TrailNode) -> None:
+        self._edges.setdefault(source, set()).add(target)
+        self._edges.setdefault(target, set())
+
+    def route(self, start: TrailNode, goal: TrailNode) -> list[TrailNode] | None:
+        queue = deque([(start, [start])])
+        visited = {start}
+        while queue:
+            node, path = queue.popleft()
+            if node == goal:
+                return path
+            for neighbor in sorted(self._edges.get(node, set()), key=str):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append((neighbor, [*path, neighbor]))
+        return None
+
+def test_trail_route() -> None:
+    graph: TrailGraph[str] = TrailGraph()
+    graph.connect("entry", "waypoint")
+    graph.connect("waypoint", "exit")
+    graph.connect("entry", "detour")
+    assert graph.route("entry", "exit") == ["entry", "waypoint", "exit"]
+    assert graph.route("exit", "missing") is None
+
+// ===== TypeScript example 2.1 =====
+// Beacon: compose synchronous stages without hiding intermediate failures.
+type BeaconResult<T> = { ok: true; value: T } | { ok: false; reason: string };
+type BeaconStage<A, B> = (value: A) => BeaconResult<B>;
+
+function runBeaconStages<A, B, C>(
+  input: A,
+  first: BeaconStage<A, B>,
+  second: BeaconStage<B, C>,
+): BeaconResult<C> {
+  const initial = first(input);
+  return initial.ok ? second(initial.value) : initial;
+}
+
+const readBeacon: BeaconStage<string, number> = (raw) => {
+  const value = Number(raw.trim());
+  return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: "not numeric" };
+};
+const boundBeacon: BeaconStage<number, number> = (value) =>
+  value >= 0 && value <= 1000
+    ? { ok: true, value }
+    : { ok: false, reason: "strength outside range" };
+
+function partitionBeacon<T>(values: readonly T[], width: number): T[][] {
+  if (!Number.isInteger(width) || width < 1) throw new RangeError("width must be positive");
+  const groups: T[][] = [];
+  for (let cursor = 0; cursor < values.length; cursor += width) {
+    groups.push(values.slice(cursor, cursor + width));
+  }
+  return groups;
+}
+
+const beaconOk = runBeaconStages(" 42 ", readBeacon, boundBeacon);
+const beaconBad = runBeaconStages("many", readBeacon, boundBeacon);
+console.assert(beaconOk.ok && beaconOk.value === 42);
+console.assert(!beaconBad.ok && beaconBad.reason === "not numeric");
+console.assert(JSON.stringify(partitionBeacon([1, 2, 3, 4, 5], 2)) === "[[1,2],[3,4],[5]]");
+
+# ===== Python example 2.1 =====
+# Beacon: a compact directed graph and breadth-first route finder.
+from collections import deque
+from collections.abc import Hashable, Iterable
+from typing import TypeVar
+
+BeaconNode = TypeVar("BeaconNode", bound=Hashable)
+
+class BeaconGraph:
+    def __init__(self) -> None:
+        self._edges: dict[BeaconNode, set[BeaconNode]] = {}
+
+    def connect(self, source: BeaconNode, target: BeaconNode) -> None:
+        self._edges.setdefault(source, set()).add(target)
+        self._edges.setdefault(target, set())
+
+    def route(self, start: BeaconNode, goal: BeaconNode) -> list[BeaconNode] | None:
+        queue = deque([(start, [start])])
+        visited = {start}
+        while queue:
+            node, path = queue.popleft()
+            if node == goal:
+                return path
+            for neighbor in sorted(self._edges.get(node, set()), key=str):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append((neighbor, [*path, neighbor]))
+        return None
+
+def test_beacon_route() -> None:
+    graph: BeaconGraph[str] = BeaconGraph()
+    graph.connect("entry", "signal")
+    graph.connect("signal", "exit")
+    graph.connect("entry", "detour")
+    assert graph.route("entry", "exit") == ["entry", "signal", "exit"]
+    assert graph.route("exit", "missing") is None
+
+// ===== TypeScript example 2.2 =====
+// Parcel: a typed event reducer with explicit exhaustive handling.
+type ParcelEvent =
+  | { type: "registered"; id: string; weight: number }
+  | { type: "adjusted"; delta: number }
+  | { type: "archived"; reason: string };
+
+interface ParcelState { id: string | null; total: number; active: boolean; notes: string[]; }
+const emptyParcel: ParcelState = { id: null, total: 0, active: false, notes: [] };
+
+function reduceParcel(state: ParcelState, event: ParcelEvent): ParcelState {
+  switch (event.type) {
+    case "registered":
+      if (state.id !== null) throw new Error("shipment is already registered");
+      return { id: event.id, total: event.weight, active: true, notes: [] };
+    case "adjusted":
+      if (!state.active) throw new Error("cannot adjust an inactive shipment");
+      return { ...state, total: Math.max(0, state.total + event.delta) };
+    case "archived":
+      return { ...state, active: false, notes: [...state.notes, event.reason] };
+    default: {
+      const impossible: never = event;
+      return impossible;
+    }
+  }
+}
+
+function replayParcel(events: readonly ParcelEvent[]): ParcelState {
+  return events.reduce(reduceParcel, emptyParcel);
+}
+
+const parcelState = replayParcel([
+  { type: "registered", id: "parcel-17", weight: 8 },
+  { type: "adjusted", delta: -3 },
+  { type: "archived", reason: "completed" },
+]);
+console.assert(parcelState.total === 5);
+console.assert(parcelState.active === false && parcelState.notes[0] === "completed");
+
+# ===== Python example 2.2 =====
+# Parcel: dataclass validation and a repository with snapshot semantics.
+from dataclasses import dataclass, replace
+from typing import Iterable
+
+@dataclass(frozen=True, slots=True)
+class ParcelRecord:
+    identifier: str
+    label: str
+    weight: float
+
+    def __post_init__(self) -> None:
+        if not self.identifier.strip():
+            raise ValueError("identifier is required")
+        if not self.label.strip():
+            raise ValueError("label is required")
+        if self.weight < 0:
+            raise ValueError("weight cannot be negative")
+
+class ParcelRepository:
+    def __init__(self, records: Iterable[ParcelRecord] = ()) -> None:
+        self._records = {record.identifier: record for record in records}
+
+    def save(self, record: ParcelRecord) -> None:
+        self._records[record.identifier] = record
+
+    def adjust(self, identifier: str, delta: float) -> ParcelRecord:
+        current = self._records[identifier]
+        updated = replace(current, weight=max(0.0, current.weight + delta))
+        self.save(updated)
+        return updated
+
+    def snapshot(self) -> tuple[ParcelRecord, ...]:
+        return tuple(sorted(self._records.values(), key=lambda row: row.identifier))
+
+def test_parcel_repository() -> None:
+    first = ParcelRecord("parcel-2", "Second shipment", 7.5)
+    second = ParcelRecord("parcel-1", "First shipment", 3.0)
+    repository = ParcelRepository([first, second])
+    assert repository.adjust("parcel-2", -10).weight == 0
+    assert [row.identifier for row in repository.snapshot()] == ["parcel-1", "parcel-2"]
+
+// ===== TypeScript example 2.3 =====
+// Garden: bounded async mapping preserves input order and limits pressure.
+async function mapGardenBounded<T, R>(
+  values: readonly T[],
+  concurrency: number,
+  work: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new RangeError("bad concurrency");
+  const results = new Array<R>(values.length);
+  let cursor = 0;
+  async function worker(): Promise<void> {
+    while (cursor < values.length) {
+      const index = cursor++;
+      results[index] = await work(values[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, worker));
+  return results;
+}
+
+function delayForGarden(attempt: number, baseMs = 25, ceilingMs = 2000): number {
+  if (!Number.isInteger(attempt) || attempt < 0) throw new RangeError("attempt must be an integer");
+  const exponential = baseMs * 2 ** attempt;
+  // Deterministic jitter makes this example easy to test while avoiding lockstep retries.
+  const jitter = ((attempt * 37 + 11) % 17) / 100;
+  return Math.min(ceilingMs, Math.round(exponential * (1 + jitter)));
+}
+
+void mapGardenBounded([2, 4, 6], 2, async (value, index) => value + index).then((values) => {
+  console.assert(values.join(",") === "2,5,8");
+});
+console.assert(delayForGarden(0) >= 25);
+console.assert(delayForGarden(20) === 2000);
+
+# ===== Python example 2.3 =====
+# Garden: iterable helpers that keep boundary behavior visible.
+from collections.abc import Iterable, Iterator, Sequence
+from statistics import fmean
+from typing import TypeVar
+
+T_Garden = TypeVar("T_Garden")
+
+def batched_garden(values: Iterable[T_Garden], size: int) -> Iterator[tuple[T_Garden, ...]]:
+    if size < 1:
+        raise ValueError("size must be positive")
+    batch: list[T_Garden] = []
+    for value in values:
+        batch.append(value)
+        if len(batch) == size:
+            yield tuple(batch)
+            batch.clear()
+    if batch:
+        yield tuple(batch)
+
+def rolling_garden_mean(values: Sequence[float], width: int) -> list[float]:
+    if width < 1:
+        raise ValueError("width must be positive")
+    if width > len(values):
+        return []
+    total = sum(values[:width])
+    result = [total / width]
+    for entering, leaving in zip(values[width:], values):
+        total += entering - leaving
+        result.append(total / width)
+    return result
+
+def summarize_garden(rows: Iterable[dict[str, float]]) -> float | None:
+    readings = [row["moisture"] for row in rows if "moisture" in row]
+    return fmean(readings) if readings else None
+
+def test_garden_windows() -> None:
+    assert list(batched_garden(range(5), 2)) == [(0, 1), (2, 3), (4,)]
+    assert rolling_garden_mean([2, 4, 8, 10], 2) == [3.0, 6.0, 9.0]
+    assert summarize_garden([]) is None
+
+// ===== TypeScript example 2.4 =====
+// Orbit: immutable records, validation, and a tiny in-memory index.
+type OrbitId = string & { readonly __brand: "OrbitId" };
+
+interface OrbitRecord {
+  readonly id: OrbitId;
+  readonly label: string;
+  readonly altitude: number;
+  readonly tags: readonly string[];
+}
+
+function parseOrbit(input: unknown): OrbitRecord {
+  if (typeof input !== "object" || input === null) throw new TypeError("expected an object");
+  const value = input as Record<string, unknown>;
+  if (typeof value.id !== "string" || !value.id.trim()) throw new Error("id is required");
+  if (typeof value.label !== "string" || value.label.length > 80) throw new Error("invalid label");
+  if (typeof value.altitude !== "number" || !Number.isFinite(value.altitude)) {
+    throw new Error("altitude must be finite");
+  }
+  const tags = Array.isArray(value.tags)
+    ? [...new Set(value.tags.filter((tag): tag is string => typeof tag === "string"))]
+    : [];
+  return { id: value.id.trim() as OrbitId, label: value.label.trim(), altitude: value.altitude, tags };
+}
+
+class OrbitIndex {
+  readonly #records = new Map<OrbitId, OrbitRecord>();
+
+  add(record: OrbitRecord): void {
+    if (this.#records.has(record.id)) throw new Error(`duplicate satellite: ${record.id}`);
+    this.#records.set(record.id, Object.freeze({ ...record, tags: [...record.tags] }));
+  }
+
+  find(id: OrbitId): OrbitRecord | undefined { return this.#records.get(id); }
+
+  highest(limit = 3): readonly OrbitRecord[] {
+    if (!Number.isInteger(limit) || limit < 0) throw new RangeError("limit must be non-negative");
+    return [...this.#records.values()].sort((a, b) => b.altitude - a.altitude).slice(0, limit);
+  }
+}
+
+// A dependency-free smoke test documents duplicate and ordering behavior.
+const orbitIndex = new OrbitIndex();
+orbitIndex.add(parseOrbit({ id: "orbit-a", label: "First satellite", altitude: 12, tags: ["new", "new"] }));
+orbitIndex.add(parseOrbit({ id: "orbit-b", label: "Second satellite", altitude: 21, tags: [] }));
+console.assert(orbitIndex.highest(1)[0]?.id === "orbit-b");
+console.assert(orbitIndex.find("orbit-a" as OrbitId)?.tags.length === 1);
+
+# ===== Python example 2.4 =====
+# Orbit: explicit transitions make invalid workflow changes testable.
+from dataclasses import dataclass
+from enum import Enum, auto
+
+class OrbitStatus(Enum):
+    DRAFT = auto()
+    READY = auto()
+    RUNNING = auto()
+    FINISHED = auto()
+    CANCELLED = auto()
+
+_ALLOWED_ORBIT = {
+    OrbitStatus.DRAFT: {OrbitStatus.READY, OrbitStatus.CANCELLED},
+    OrbitStatus.READY: {OrbitStatus.RUNNING, OrbitStatus.CANCELLED},
+    OrbitStatus.RUNNING: {OrbitStatus.FINISHED, OrbitStatus.CANCELLED},
+    OrbitStatus.FINISHED: set(),
+    OrbitStatus.CANCELLED: set(),
+}
+
+@dataclass(slots=True)
+class OrbitJob:
+    identifier: str
+    status: OrbitStatus = OrbitStatus.DRAFT
+    revision: int = 0
+
+    def transition(self, target: OrbitStatus) -> None:
+        if target not in _ALLOWED_ORBIT[self.status]:
+            raise ValueError(f"cannot move {self.status.name} to {target.name}")
+        self.status = target
+        self.revision += 1
+
+def test_orbit_transitions() -> None:
+    job = OrbitJob("orbit-job")
+    job.transition(OrbitStatus.READY)
+    job.transition(OrbitStatus.RUNNING)
+    assert job.revision == 2
+    try:
+        job.transition(OrbitStatus.DRAFT)
+    except ValueError as error:
+        assert "cannot move" in str(error)
+    else:
+        raise AssertionError("reverse transition should fail")
+
+// ===== TypeScript example 2.5 =====
+// Library: compose synchronous stages without hiding intermediate failures.
+type LibraryResult<T> = { ok: true; value: T } | { ok: false; reason: string };
+type LibraryStage<A, B> = (value: A) => LibraryResult<B>;
+
+function runLibraryStages<A, B, C>(
+  input: A,
+  first: LibraryStage<A, B>,
+  second: LibraryStage<B, C>,
+): LibraryResult<C> {
+  const initial = first(input);
+  return initial.ok ? second(initial.value) : initial;
+}
+
+const readLibrary: LibraryStage<string, number> = (raw) => {
+  const value = Number(raw.trim());
+  return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: "not numeric" };
+};
+const boundLibrary: LibraryStage<number, number> = (value) =>
+  value >= 0 && value <= 1000
+    ? { ok: true, value }
+    : { ok: false, reason: "pages outside range" };
+
+function partitionLibrary<T>(values: readonly T[], width: number): T[][] {
+  if (!Number.isInteger(width) || width < 1) throw new RangeError("width must be positive");
+  const groups: T[][] = [];
+  for (let cursor = 0; cursor < values.length; cursor += width) {
+    groups.push(values.slice(cursor, cursor + width));
+  }
+  return groups;
+}
+
+const libraryOk = runLibraryStages(" 42 ", readLibrary, boundLibrary);
+const libraryBad = runLibraryStages("many", readLibrary, boundLibrary);
+console.assert(libraryOk.ok && libraryOk.value === 42);
+console.assert(!libraryBad.ok && libraryBad.reason === "not numeric");
+console.assert(JSON.stringify(partitionLibrary([1, 2, 3, 4, 5], 2)) === "[[1,2],[3,4],[5]]");
+
+# ===== Python example 2.5 =====
+# Library: a compact directed graph and breadth-first route finder.
+from collections import deque
+from collections.abc import Hashable, Iterable
+from typing import TypeVar
+
+LibraryNode = TypeVar("LibraryNode", bound=Hashable)
+
+class LibraryGraph:
+    def __init__(self) -> None:
+        self._edges: dict[LibraryNode, set[LibraryNode]] = {}
+
+    def connect(self, source: LibraryNode, target: LibraryNode) -> None:
+        self._edges.setdefault(source, set()).add(target)
+        self._edges.setdefault(target, set())
+
+    def route(self, start: LibraryNode, goal: LibraryNode) -> list[LibraryNode] | None:
+        queue = deque([(start, [start])])
+        visited = {start}
+        while queue:
+            node, path = queue.popleft()
+            if node == goal:
+                return path
+            for neighbor in sorted(self._edges.get(node, set()), key=str):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append((neighbor, [*path, neighbor]))
+        return None
+
+def test_library_route() -> None:
+    graph: LibraryGraph[str] = LibraryGraph()
+    graph.connect("entry", "volume")
+    graph.connect("volume", "exit")
+    graph.connect("entry", "detour")
+    assert graph.route("entry", "exit") == ["entry", "volume", "exit"]
+    assert graph.route("exit", "missing") is None
+
+// ===== TypeScript example 2.6 =====
+// Harbor: a typed event reducer with explicit exhaustive handling.
+type HarborEvent =
+  | { type: "registered"; id: string; draft: number }
+  | { type: "adjusted"; delta: number }
+  | { type: "archived"; reason: string };
+
+interface HarborState { id: string | null; total: number; active: boolean; notes: string[]; }
+const emptyHarbor: HarborState = { id: null, total: 0, active: false, notes: [] };
+
+function reduceHarbor(state: HarborState, event: HarborEvent): HarborState {
+  switch (event.type) {
+    case "registered":
+      if (state.id !== null) throw new Error("vessel is already registered");
+      return { id: event.id, total: event.draft, active: true, notes: [] };
+    case "adjusted":
+      if (!state.active) throw new Error("cannot adjust an inactive vessel");
+      return { ...state, total: Math.max(0, state.total + event.delta) };
+    case "archived":
+      return { ...state, active: false, notes: [...state.notes, event.reason] };
+    default: {
+      const impossible: never = event;
+      return impossible;
+    }
+  }
+}
+
+function replayHarbor(events: readonly HarborEvent[]): HarborState {
+  return events.reduce(reduceHarbor, emptyHarbor);
+}
+
+const harborState = replayHarbor([
+  { type: "registered", id: "harbor-17", draft: 8 },
+  { type: "adjusted", delta: -3 },
+  { type: "archived", reason: "completed" },
+]);
+console.assert(harborState.total === 5);
+console.assert(harborState.active === false && harborState.notes[0] === "completed");
+
+# ===== Python example 2.6 =====
+# Harbor: dataclass validation and a repository with snapshot semantics.
+from dataclasses import dataclass, replace
+from typing import Iterable
+
+@dataclass(frozen=True, slots=True)
+class HarborRecord:
+    identifier: str
+    label: str
+    draft: float
+
+    def __post_init__(self) -> None:
+        if not self.identifier.strip():
+            raise ValueError("identifier is required")
+        if not self.label.strip():
+            raise ValueError("label is required")
+        if self.draft < 0:
+            raise ValueError("draft cannot be negative")
+
+class HarborRepository:
+    def __init__(self, records: Iterable[HarborRecord] = ()) -> None:
+        self._records = {record.identifier: record for record in records}
+
+    def save(self, record: HarborRecord) -> None:
+        self._records[record.identifier] = record
+
+    def adjust(self, identifier: str, delta: float) -> HarborRecord:
+        current = self._records[identifier]
+        updated = replace(current, draft=max(0.0, current.draft + delta))
+        self.save(updated)
+        return updated
+
+    def snapshot(self) -> tuple[HarborRecord, ...]:
+        return tuple(sorted(self._records.values(), key=lambda row: row.identifier))
+
+def test_harbor_repository() -> None:
+    first = HarborRecord("harbor-2", "Second vessel", 7.5)
+    second = HarborRecord("harbor-1", "First vessel", 3.0)
+    repository = HarborRepository([first, second])
+    assert repository.adjust("harbor-2", -10).draft == 0
+    assert [row.identifier for row in repository.snapshot()] == ["harbor-1", "harbor-2"]
+
+// ===== TypeScript example 2.7 =====
+// Kitchen: bounded async mapping preserves input order and limits pressure.
+async function mapKitchenBounded<T, R>(
+  values: readonly T[],
+  concurrency: number,
+  work: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new RangeError("bad concurrency");
+  const results = new Array<R>(values.length);
+  let cursor = 0;
+  async function worker(): Promise<void> {
+    while (cursor < values.length) {
+      const index = cursor++;
+      results[index] = await work(values[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, worker));
+  return results;
+}
+
+function delayForKitchen(attempt: number, baseMs = 25, ceilingMs = 2000): number {
+  if (!Number.isInteger(attempt) || attempt < 0) throw new RangeError("attempt must be an integer");
+  const exponential = baseMs * 2 ** attempt;
+  // Deterministic jitter makes this example easy to test while avoiding lockstep retries.
+  const jitter = ((attempt * 37 + 11) % 17) / 100;
+  return Math.min(ceilingMs, Math.round(exponential * (1 + jitter)));
+}
+
+void mapKitchenBounded([2, 4, 6], 2, async (value, index) => value + index).then((values) => {
+  console.assert(values.join(",") === "2,5,8");
+});
+console.assert(delayForKitchen(0) >= 25);
+console.assert(delayForKitchen(20) === 2000);
+
+# ===== Python example 2.7 =====
+# Kitchen: iterable helpers that keep boundary behavior visible.
+from collections.abc import Iterable, Iterator, Sequence
+from statistics import fmean
+from typing import TypeVar
+
+T_Kitchen = TypeVar("T_Kitchen")
+
+def batched_kitchen(values: Iterable[T_Kitchen], size: int) -> Iterator[tuple[T_Kitchen, ...]]:
+    if size < 1:
+        raise ValueError("size must be positive")
+    batch: list[T_Kitchen] = []
+    for value in values:
+        batch.append(value)
+        if len(batch) == size:
+            yield tuple(batch)
+            batch.clear()
+    if batch:
+        yield tuple(batch)
+
+def rolling_kitchen_mean(values: Sequence[float], width: int) -> list[float]:
+    if width < 1:
+        raise ValueError("width must be positive")
+    if width > len(values):
+        return []
+    total = sum(values[:width])
+    result = [total / width]
+    for entering, leaving in zip(values[width:], values):
+        total += entering - leaving
+        result.append(total / width)
+    return result
+
+def summarize_kitchen(rows: Iterable[dict[str, float]]) -> float | None:
+    readings = [row["minutes"] for row in rows if "minutes" in row]
+    return fmean(readings) if readings else None
+
+def test_kitchen_windows() -> None:
+    assert list(batched_kitchen(range(5), 2)) == [(0, 1), (2, 3), (4,)]
+    assert rolling_kitchen_mean([2, 4, 8, 10], 2) == [3.0, 6.0, 9.0]
+    assert summarize_kitchen([]) is None
+
+// ===== TypeScript example 2.8 =====
+// Studio: immutable records, validation, and a tiny in-memory index.
+type StudioId = string & { readonly __brand: "StudioId" };
+
+interface StudioRecord {
+  readonly id: StudioId;
+  readonly label: string;
+  readonly duration: number;
+  readonly tags: readonly string[];
+}
+
+function parseStudio(input: unknown): StudioRecord {
+  if (typeof input !== "object" || input === null) throw new TypeError("expected an object");
+  const value = input as Record<string, unknown>;
+  if (typeof value.id !== "string" || !value.id.trim()) throw new Error("id is required");
+  if (typeof value.label !== "string" || value.label.length > 80) throw new Error("invalid label");
+  if (typeof value.duration !== "number" || !Number.isFinite(value.duration)) {
+    throw new Error("duration must be finite");
+  }
+  const tags = Array.isArray(value.tags)
+    ? [...new Set(value.tags.filter((tag): tag is string => typeof tag === "string"))]
+    : [];
+  return { id: value.id.trim() as StudioId, label: value.label.trim(), duration: value.duration, tags };
+}
+
+class StudioIndex {
+  readonly #records = new Map<StudioId, StudioRecord>();
+
+  add(record: StudioRecord): void {
+    if (this.#records.has(record.id)) throw new Error(`duplicate track: ${record.id}`);
+    this.#records.set(record.id, Object.freeze({ ...record, tags: [...record.tags] }));
+  }
+
+  find(id: StudioId): StudioRecord | undefined { return this.#records.get(id); }
+
+  highest(limit = 3): readonly StudioRecord[] {
+    if (!Number.isInteger(limit) || limit < 0) throw new RangeError("limit must be non-negative");
+    return [...this.#records.values()].sort((a, b) => b.duration - a.duration).slice(0, limit);
+  }
+}
+
+// A dependency-free smoke test documents duplicate and ordering behavior.
+const studioIndex = new StudioIndex();
+studioIndex.add(parseStudio({ id: "studio-a", label: "First track", duration: 12, tags: ["new", "new"] }));
+studioIndex.add(parseStudio({ id: "studio-b", label: "Second track", duration: 21, tags: [] }));
+console.assert(studioIndex.highest(1)[0]?.id === "studio-b");
+console.assert(studioIndex.find("studio-a" as StudioId)?.tags.length === 1);
+
+# ===== Python example 2.8 =====
+# Studio: explicit transitions make invalid workflow changes testable.
+from dataclasses import dataclass
+from enum import Enum, auto
+
+class StudioStatus(Enum):
+    DRAFT = auto()
+    READY = auto()
+    RUNNING = auto()
+    FINISHED = auto()
+    CANCELLED = auto()
+
+_ALLOWED_STUDIO = {
+    StudioStatus.DRAFT: {StudioStatus.READY, StudioStatus.CANCELLED},
+    StudioStatus.READY: {StudioStatus.RUNNING, StudioStatus.CANCELLED},
+    StudioStatus.RUNNING: {StudioStatus.FINISHED, StudioStatus.CANCELLED},
+    StudioStatus.FINISHED: set(),
+    StudioStatus.CANCELLED: set(),
+}
+
+@dataclass(slots=True)
+class StudioJob:
+    identifier: str
+    status: StudioStatus = StudioStatus.DRAFT
+    revision: int = 0
+
+    def transition(self, target: StudioStatus) -> None:
+        if target not in _ALLOWED_STUDIO[self.status]:
+            raise ValueError(f"cannot move {self.status.name} to {target.name}")
+        self.status = target
+        self.revision += 1
+
+def test_studio_transitions() -> None:
+    job = StudioJob("studio-job")
+    job.transition(StudioStatus.READY)
+    job.transition(StudioStatus.RUNNING)
+    assert job.revision == 2
+    try:
+        job.transition(StudioStatus.DRAFT)
+    except ValueError as error:
+        assert "cannot move" in str(error)
+    else:
+        raise AssertionError("reverse transition should fail")
+
+// ===== TypeScript example 2.9 =====
+// Market: compose synchronous stages without hiding intermediate failures.
+type MarketResult<T> = { ok: true; value: T } | { ok: false; reason: string };
+type MarketStage<A, B> = (value: A) => MarketResult<B>;
+
+function runMarketStages<A, B, C>(
+  input: A,
+  first: MarketStage<A, B>,
+  second: MarketStage<B, C>,
+): MarketResult<C> {
+  const initial = first(input);
+  return initial.ok ? second(initial.value) : initial;
+}
+
+const readMarket: MarketStage<string, number> = (raw) => {
+  const value = Number(raw.trim());
+  return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: "not numeric" };
+};
+const boundMarket: MarketStage<number, number> = (value) =>
+  value >= 0 && value <= 1000
+    ? { ok: true, value }
+    : { ok: false, reason: "quantity outside range" };
+
+function partitionMarket<T>(values: readonly T[], width: number): T[][] {
+  if (!Number.isInteger(width) || width < 1) throw new RangeError("width must be positive");
+  const groups: T[][] = [];
+  for (let cursor = 0; cursor < values.length; cursor += width) {
+    groups.push(values.slice(cursor, cursor + width));
+  }
+  return groups;
+}
+
+const marketOk = runMarketStages(" 42 ", readMarket, boundMarket);
+const marketBad = runMarketStages("many", readMarket, boundMarket);
+console.assert(marketOk.ok && marketOk.value === 42);
+console.assert(!marketBad.ok && marketBad.reason === "not numeric");
+console.assert(JSON.stringify(partitionMarket([1, 2, 3, 4, 5], 2)) === "[[1,2],[3,4],[5]]");
+
+# ===== Python example 2.9 =====
+# Market: a compact directed graph and breadth-first route finder.
+from collections import deque
+from collections.abc import Hashable, Iterable
+from typing import TypeVar
+
+MarketNode = TypeVar("MarketNode", bound=Hashable)
+
+class MarketGraph:
+    def __init__(self) -> None:
+        self._edges: dict[MarketNode, set[MarketNode]] = {}
+
+    def connect(self, source: MarketNode, target: MarketNode) -> None:
+        self._edges.setdefault(source, set()).add(target)
+        self._edges.setdefault(target, set())
+
+    def route(self, start: MarketNode, goal: MarketNode) -> list[MarketNode] | None:
+        queue = deque([(start, [start])])
+        visited = {start}
+        while queue:
+            node, path = queue.popleft()
+            if node == goal:
+                return path
+            for neighbor in sorted(self._edges.get(node, set()), key=str):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append((neighbor, [*path, neighbor]))
+        return None
+
+def test_market_route() -> None:
+    graph: MarketGraph[str] = MarketGraph()
+    graph.connect("entry", "order")
+    graph.connect("order", "exit")
+    graph.connect("entry", "detour")
+    assert graph.route("entry", "exit") == ["entry", "order", "exit"]
+    assert graph.route("exit", "missing") is None
+
+// ===== TypeScript example 2.10 =====
+// Weather: a typed event reducer with explicit exhaustive handling.
+type WeatherEvent =
+  | { type: "registered"; id: string; temperature: number }
+  | { type: "adjusted"; delta: number }
+  | { type: "archived"; reason: string };
+
+interface WeatherState { id: string | null; total: number; active: boolean; notes: string[]; }
+const emptyWeather: WeatherState = { id: null, total: 0, active: false, notes: [] };
+
+function reduceWeather(state: WeatherState, event: WeatherEvent): WeatherState {
+  switch (event.type) {
+    case "registered":
+      if (state.id !== null) throw new Error("reading is already registered");
+      return { id: event.id, total: event.temperature, active: true, notes: [] };
+    case "adjusted":
+      if (!state.active) throw new Error("cannot adjust an inactive reading");
+      return { ...state, total: Math.max(0, state.total + event.delta) };
+    case "archived":
+      return { ...state, active: false, notes: [...state.notes, event.reason] };
+    default: {
+      const impossible: never = event;
+      return impossible;
+    }
+  }
+}
+
+function replayWeather(events: readonly WeatherEvent[]): WeatherState {
+  return events.reduce(reduceWeather, emptyWeather);
+}
+
+const weatherState = replayWeather([
+  { type: "registered", id: "weather-17", temperature: 8 },
+  { type: "adjusted", delta: -3 },
+  { type: "archived", reason: "completed" },
+]);
+console.assert(weatherState.total === 5);
+console.assert(weatherState.active === false && weatherState.notes[0] === "completed");
+
+# ===== Python example 2.10 =====
+# Weather: dataclass validation and a repository with snapshot semantics.
+from dataclasses import dataclass, replace
+from typing import Iterable
+
+@dataclass(frozen=True, slots=True)
+class WeatherRecord:
+    identifier: str
+    label: str
+    temperature: float
+
+    def __post_init__(self) -> None:
+        if not self.identifier.strip():
+            raise ValueError("identifier is required")
+        if not self.label.strip():
+            raise ValueError("label is required")
+        if self.temperature < 0:
+            raise ValueError("temperature cannot be negative")
+
+class WeatherRepository:
+    def __init__(self, records: Iterable[WeatherRecord] = ()) -> None:
+        self._records = {record.identifier: record for record in records}
+
+    def save(self, record: WeatherRecord) -> None:
+        self._records[record.identifier] = record
+
+    def adjust(self, identifier: str, delta: float) -> WeatherRecord:
+        current = self._records[identifier]
+        updated = replace(current, temperature=max(0.0, current.temperature + delta))
+        self.save(updated)
+        return updated
+
+    def snapshot(self) -> tuple[WeatherRecord, ...]:
+        return tuple(sorted(self._records.values(), key=lambda row: row.identifier))
+
+def test_weather_repository() -> None:
+    first = WeatherRecord("weather-2", "Second reading", 7.5)
+    second = WeatherRecord("weather-1", "First reading", 3.0)
+    repository = WeatherRepository([first, second])
+    assert repository.adjust("weather-2", -10).temperature == 0
+    assert [row.identifier for row in repository.snapshot()] == ["weather-1", "weather-2"]
+
+// ===== TypeScript example 2.11 =====
+// Workshop: bounded async mapping preserves input order and limits pressure.
+async function mapWorkshopBounded<T, R>(
+  values: readonly T[],
+  concurrency: number,
+  work: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new RangeError("bad concurrency");
+  const results = new Array<R>(values.length);
+  let cursor = 0;
+  async function worker(): Promise<void> {
+    while (cursor < values.length) {
+      const index = cursor++;
+      results[index] = await work(values[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, worker));
+  return results;
+}
+
+function delayForWorkshop(attempt: number, baseMs = 25, ceilingMs = 2000): number {
+  if (!Number.isInteger(attempt) || attempt < 0) throw new RangeError("attempt must be an integer");
+  const exponential = baseMs * 2 ** attempt;
+  // Deterministic jitter makes this example easy to test while avoiding lockstep retries.
+  const jitter = ((attempt * 37 + 11) % 17) / 100;
+  return Math.min(ceilingMs, Math.round(exponential * (1 + jitter)));
+}
+
+void mapWorkshopBounded([2, 4, 6], 2, async (value, index) => value + index).then((values) => {
+  console.assert(values.join(",") === "2,5,8");
+});
+console.assert(delayForWorkshop(0) >= 25);
+console.assert(delayForWorkshop(20) === 2000);
+
+# ===== Python example 2.11 =====
+# Workshop: iterable helpers that keep boundary behavior visible.
+from collections.abc import Iterable, Iterator, Sequence
+from statistics import fmean
+from typing import TypeVar
+
+T_Workshop = TypeVar("T_Workshop")
+
+def batched_workshop(values: Iterable[T_Workshop], size: int) -> Iterator[tuple[T_Workshop, ...]]:
+    if size < 1:
+        raise ValueError("size must be positive")
+    batch: list[T_Workshop] = []
+    for value in values:
+        batch.append(value)
+        if len(batch) == size:
+            yield tuple(batch)
+            batch.clear()
+    if batch:
+        yield tuple(batch)
+
+def rolling_workshop_mean(values: Sequence[float], width: int) -> list[float]:
+    if width < 1:
+        raise ValueError("width must be positive")
+    if width > len(values):
+        return []
+    total = sum(values[:width])
+    result = [total / width]
+    for entering, leaving in zip(values[width:], values):
+        total += entering - leaving
+        result.append(total / width)
+    return result
+
+def summarize_workshop(rows: Iterable[dict[str, float]]) -> float | None:
+    readings = [row["condition"] for row in rows if "condition" in row]
+    return fmean(readings) if readings else None
+
+def test_workshop_windows() -> None:
+    assert list(batched_workshop(range(5), 2)) == [(0, 1), (2, 3), (4,)]
+    assert rolling_workshop_mean([2, 4, 8, 10], 2) == [3.0, 6.0, 9.0]
+    assert summarize_workshop([]) is None
+
+// ===== TypeScript example 2.12 =====
+// Trail: immutable records, validation, and a tiny in-memory index.
+type TrailId = string & { readonly __brand: "TrailId" };
+
+interface TrailRecord {
+  readonly id: TrailId;
+  readonly label: string;
+  readonly distance: number;
+  readonly tags: readonly string[];
+}
+
+function parseTrail(input: unknown): TrailRecord {
+  if (typeof input !== "object" || input === null) throw new TypeError("expected an object");
+  const value = input as Record<string, unknown>;
+  if (typeof value.id !== "string" || !value.id.trim()) throw new Error("id is required");
+  if (typeof value.label !== "string" || value.label.length > 80) throw new Error("invalid label");
+  if (typeof value.distance !== "number" || !Number.isFinite(value.distance)) {
+    throw new Error("distance must be finite");
+  }
+  const tags = Array.isArray(value.tags)
+    ? [...new Set(value.tags.filter((tag): tag is string => typeof tag === "string"))]
+    : [];
+  return { id: value.id.trim() as TrailId, label: value.label.trim(), distance: value.distance, tags };
+}
+
+class TrailIndex {
+  readonly #records = new Map<TrailId, TrailRecord>();
+
+  add(record: TrailRecord): void {
+    if (this.#records.has(record.id)) throw new Error(`duplicate waypoint: ${record.id}`);
+    this.#records.set(record.id, Object.freeze({ ...record, tags: [...record.tags] }));
+  }
+
+  find(id: TrailId): TrailRecord | undefined { return this.#records.get(id); }
+
+  highest(limit = 3): readonly TrailRecord[] {
+    if (!Number.isInteger(limit) || limit < 0) throw new RangeError("limit must be non-negative");
+    return [...this.#records.values()].sort((a, b) => b.distance - a.distance).slice(0, limit);
+  }
+}
+
+// A dependency-free smoke test documents duplicate and ordering behavior.
+const trailIndex = new TrailIndex();
+trailIndex.add(parseTrail({ id: "trail-a", label: "First waypoint", distance: 12, tags: ["new", "new"] }));
+trailIndex.add(parseTrail({ id: "trail-b", label: "Second waypoint", distance: 21, tags: [] }));
+console.assert(trailIndex.highest(1)[0]?.id === "trail-b");
+console.assert(trailIndex.find("trail-a" as TrailId)?.tags.length === 1);
+
+# ===== Python example 2.12 =====
+# Trail: explicit transitions make invalid workflow changes testable.
+from dataclasses import dataclass
+from enum import Enum, auto
+
+class TrailStatus(Enum):
+    DRAFT = auto()
+    READY = auto()
+    RUNNING = auto()
+    FINISHED = auto()
+    CANCELLED = auto()
+
+_ALLOWED_TRAIL = {
+    TrailStatus.DRAFT: {TrailStatus.READY, TrailStatus.CANCELLED},
+    TrailStatus.READY: {TrailStatus.RUNNING, TrailStatus.CANCELLED},
+    TrailStatus.RUNNING: {TrailStatus.FINISHED, TrailStatus.CANCELLED},
+    TrailStatus.FINISHED: set(),
+    TrailStatus.CANCELLED: set(),
+}
+
+@dataclass(slots=True)
+class TrailJob:
+    identifier: str
+    status: TrailStatus = TrailStatus.DRAFT
+    revision: int = 0
+
+    def transition(self, target: TrailStatus) -> None:
+        if target not in _ALLOWED_TRAIL[self.status]:
+            raise ValueError(f"cannot move {self.status.name} to {target.name}")
+        self.status = target
+        self.revision += 1
+
+def test_trail_transitions() -> None:
+    job = TrailJob("trail-job")
+    job.transition(TrailStatus.READY)
+    job.transition(TrailStatus.RUNNING)
+    assert job.revision == 2
+    try:
+        job.transition(TrailStatus.DRAFT)
+    except ValueError as error:
+        assert "cannot move" in str(error)
+    else:
+        raise AssertionError("reverse transition should fail")
+
+// ===== TypeScript example 3.1 =====
+// Beacon: a typed event reducer with explicit exhaustive handling.
+type BeaconEvent =
+  | { type: "registered"; id: string; strength: number }
+  | { type: "adjusted"; delta: number }
+  | { type: "archived"; reason: string };
+
+interface BeaconState { id: string | null; total: number; active: boolean; notes: string[]; }
+const emptyBeacon: BeaconState = { id: null, total: 0, active: false, notes: [] };
+
+function reduceBeacon(state: BeaconState, event: BeaconEvent): BeaconState {
+  switch (event.type) {
+    case "registered":
+      if (state.id !== null) throw new Error("signal is already registered");
+      return { id: event.id, total: event.strength, active: true, notes: [] };
+    case "adjusted":
+      if (!state.active) throw new Error("cannot adjust an inactive signal");
+      return { ...state, total: Math.max(0, state.total + event.delta) };
+    case "archived":
+      return { ...state, active: false, notes: [...state.notes, event.reason] };
+    default: {
+      const impossible: never = event;
+      return impossible;
+    }
+  }
+}
+
+function replayBeacon(events: readonly BeaconEvent[]): BeaconState {
+  return events.reduce(reduceBeacon, emptyBeacon);
+}
+
+const beaconState = replayBeacon([
+  { type: "registered", id: "beacon-17", strength: 8 },
+  { type: "adjusted", delta: -3 },
+  { type: "archived", reason: "completed" },
+]);
+console.assert(beaconState.total === 5);
+console.assert(beaconState.active === false && beaconState.notes[0] === "completed");
+
+# ===== Python example 3.1 =====
+# Beacon: explicit transitions make invalid workflow changes testable.
+from dataclasses import dataclass
+from enum import Enum, auto
+
+class BeaconStatus(Enum):
+    DRAFT = auto()
+    READY = auto()
+    RUNNING = auto()
+    FINISHED = auto()
+    CANCELLED = auto()
+
+_ALLOWED_BEACON = {
+    BeaconStatus.DRAFT: {BeaconStatus.READY, BeaconStatus.CANCELLED},
+    BeaconStatus.READY: {BeaconStatus.RUNNING, BeaconStatus.CANCELLED},
+    BeaconStatus.RUNNING: {BeaconStatus.FINISHED, BeaconStatus.CANCELLED},
+    BeaconStatus.FINISHED: set(),
+    BeaconStatus.CANCELLED: set(),
+}
+
+@dataclass(slots=True)
+class BeaconJob:
+    identifier: str
+    status: BeaconStatus = BeaconStatus.DRAFT
+    revision: int = 0
+
+    def transition(self, target: BeaconStatus) -> None:
+        if target not in _ALLOWED_BEACON[self.status]:
+            raise ValueError(f"cannot move {self.status.name} to {target.name}")
+        self.status = target
+        self.revision += 1
+
+def test_beacon_transitions() -> None:
+    job = BeaconJob("beacon-job")
+    job.transition(BeaconStatus.READY)
+    job.transition(BeaconStatus.RUNNING)
+    assert job.revision == 2
+    try:
+        job.transition(BeaconStatus.DRAFT)
+    except ValueError as error:
+        assert "cannot move" in str(error)
+    else:
+        raise AssertionError("reverse transition should fail")
+
+// ===== TypeScript example 3.2 =====
+// Parcel: bounded async mapping preserves input order and limits pressure.
+async function mapParcelBounded<T, R>(
+  values: readonly T[],
+  concurrency: number,
+  work: (value: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new RangeError("bad concurrency");
+  const results = new Array<R>(values.length);
+  let cursor = 0;
+  async function worker(): Promise<void> {
+    while (cursor < values.length) {
+      const index = cursor++;
+      results[index] = await work(values[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, worker));
+  return results;
+}
+
+function delayForParcel(attempt: number, baseMs = 25, ceilingMs = 2000): number {
+  if (!Number.isInteger(attempt) || attempt < 0) throw new RangeError("attempt must be an integer");
+  const exponential = baseMs * 2 ** attempt;
+  // Deterministic jitter makes this example easy to test while avoiding lockstep retries.
+  const jitter = ((attempt * 37 + 11) % 17) / 100;
+  return Math.min(ceilingMs, Math.round(exponential * (1 + jitter)));
+}
+
+void mapParcelBounded([2, 4, 6], 2, async (value, index) => value + index).then((values) => {
+  console.assert(values.join(",") === "2,5,8");
+});
+console.assert(delayForParcel(0) >= 25);
+console.assert(delayForParcel(20) === 2000);
+
+# ===== Python example 3.2 =====
+# Parcel: a compact directed graph and breadth-first route finder.
+from collections import deque
+from collections.abc import Hashable, Iterable
+from typing import TypeVar
+
+ParcelNode = TypeVar("ParcelNode", bound=Hashable)
+
+class ParcelGraph:
+    def __init__(self) -> None:
+        self._edges: dict[ParcelNode, set[ParcelNode]] = {}
+
+    def connect(self, source: ParcelNode, target: ParcelNode) -> None:
+        self._edges.setdefault(source, set()).add(target)
+        self._edges.setdefault(target, set())
+
+    def route(self, start: ParcelNode, goal: ParcelNode) -> list[ParcelNode] | None:
+        queue = deque([(start, [start])])
+        visited = {start}
+        while queue:
+            node, path = queue.popleft()
+            if node == goal:
+                return path
+            for neighbor in sorted(self._edges.get(node, set()), key=str):
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    queue.append((neighbor, [*path, neighbor]))
+        return None
+
+def test_parcel_route() -> None:
+    graph: ParcelGraph[str] = ParcelGraph()
+    graph.connect("entry", "shipment")
+    graph.connect("shipment", "exit")
+    graph.connect("entry", "detour")
+    assert graph.route("entry", "exit") == ["entry", "shipment", "exit"]
+    assert graph.route("exit", "missing") is None
+
+// ===== TypeScript example 3.3 =====
+// Garden: immutable records, validation, and a tiny in-memory index.
+type GardenId = string & { readonly __brand: "GardenId" };
+
+interface GardenRecord {
+  readonly id: GardenId;
+  readonly label: string;
+  readonly moisture: number;
+  readonly tags: readonly string[];
+}
+
+function parseGarden(input: unknown): GardenRecord {
+  if (typeof input !== "object" || input === null) throw new TypeError("expected an object");
+  const value = input as Record<string, unknown>;
+  if (typeof value.id !== "string" || !value.id.trim()) throw new Error("id is required");
+  if (typeof value.label !== "string" || value.label.length > 80) throw new Error("invalid label");
+  if (typeof value.moisture !== "number" || !Number.isFinite(value.moisture)) {
+    throw new Error("moisture must be finite");
+  }
+  const tags = Array.isArray(value.tags)
+    ? [...new Set(value.tags.filter((tag): tag is string => typeof tag === "string"))]
+    : [];
+  return { id: value.id.trim() as GardenId, label: value.label.trim(), moisture: value.moisture, tags };
+}
+
+class GardenIndex {
+  readonly #records = new Map<GardenId, GardenRecord>();
+
+  add(record: GardenRecord): void {
+    if (this.#records.has(record.id)) throw new Error(`duplicate plant: ${record.id}`);
+    this.#records.set(record.id, Object.freeze({ ...record, tags: [...record.tags] }));
+  }
+
+  find(id: GardenId): GardenRecord | undefined { return this.#records.get(id); }
+
+  highest(limit = 3): readonly GardenRecord[] {
+    if (!Number.isInteger(limit) || limit < 0) throw new RangeError("limit must be non-negative");
+    return [...this.#records.values()].sort((a, b) => b.moisture - a.moisture).slice(0, limit);
+  }
+}
+
+// A dependency-free smoke test documents duplicate and ordering behavior.
+const gardenIndex = new GardenIndex();
+gardenIndex.add(parseGarden({ id: "garden-a", label: "First plant", moisture: 12, tags: ["new", "new"] }));
+gardenIndex.add(parseGarden({ id: "garden-b", label: "Second plant", moisture: 21, tags: [] }));
+console.assert(gardenIndex.highest(1)[0]?.id === "garden-b");
+console.assert(gardenIndex.find("garden-a" as GardenId)?.tags.length === 1);
+
+# ===== Python example 3.3 =====
+# Garden: dataclass validation and a repository with snapshot semantics.
+from dataclasses import dataclass, replace
+from typing import Iterable
+
+@dataclass(frozen=True, slots=True)
+class GardenRecord:
+    identifier: str
+    label: str
+    moisture: float
+
+    def __post_init__(self) -> None:
+        if not self.identifier.strip():
+            raise ValueError("identifier is required")
+        if not self.label.strip():
+            raise ValueError("label is required")
+        if self.moisture < 0:
+            raise ValueError("moisture cannot be negative")
+
+class GardenRepository:
+    def __init__(self, records: Iterable[GardenRecord] = ()) -> None:
+        self._records = {record.identifier: record for record in records}
+
+    def save(self, record: GardenRecord) -> None:
+        self._records[record.identifier] = record
+
+    def adjust(self, identifier: str, delta: float) -> GardenRecord:
+        current = self._records[identifier]
+        updated = replace(current, moisture=max(0.0, current.moisture + delta))
+        self.save(updated)
+        return updated
+
+    def snapshot(self) -> tuple[GardenRecord, ...]:
+        return tuple(sorted(self._records.values(), key=lambda row: row.identifier))
+
+def test_garden_repository() -> None:
+    first = GardenRecord("garden-2", "Second plant", 7.5)
+    second = GardenRecord("garden-1", "First plant", 3.0)
+    repository = GardenRepository([first, second])
+    assert repository.adjust("garden-2", -10).moisture == 0
+    assert [row.identifier for row in repository.snapshot()] == ["garden-1", "garden-2"]
+
+// ===== TypeScript example 3.4 =====
+// Orbit: compose synchronous stages without hiding intermediate failures.
+type OrbitResult<T> = { ok: true; value: T } | { ok: false; reason: string };
+type OrbitStage<A, B> = (value: A) => OrbitResult<B>;
+
+function runOrbitStages<A, B, C>(
+  input: A,
+  first: OrbitStage<A, B>,
+  second: OrbitStage<B, C>,
+): OrbitResult<C> {
+  const initial = first(input);
+  return initial.ok ? second(initial.value) : initial;
+}
+
+const readOrbit: OrbitStage<string, number> = (raw) => {
+  const value = Number(raw.trim());
+  return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: "not numeric" };
+};
+const boundOrbit: OrbitStage<number, number> = (value) =>
+  value >= 0 && value <= 1000
+    ? { ok: true, value }
+    : { ok: false, reason: "altitude outside range" };
+
+function partitionOrbit<T>(values: readonly T[], width: number): T[][] {
+  if (!Number.isInteger(width) || width < 1) throw new RangeError("width must be positive");
+  const groups: T[][] = [];
+  for (let cursor = 0; cursor < values.length; cursor += width) {
+    groups.push(values.slice(cursor, cursor + width));
+  }
+  return groups;
+}
+
+const orbitOk = runOrbitStages(" 42 ", readOrbit, boundOrbit);
+const orbitBad = runOrbitStages("many", readOrbit, boundOrbit);
+console.assert(orbitOk.ok && orbitOk.value === 42);
+console.assert(!orbitBad.ok && orbitBad.reason === "not numeric");
+console.assert(JSON.stringify(partitionOrbit([1, 2, 3, 4, 5], 2)) === "[[1,2],[3,4],[5]]");
+
+# ===== Python example 3.4 =====
+# Orbit: iterable helpers that keep boundary behavior visible.
+from collections.abc import Iterable, Iterator, Sequence
+from statistics import fmean
+from typing import TypeVar
+
+T_Orbit = TypeVar("T_Orbit")
+
+def batched_orbit(values: Iterable[T_Orbit], size: int) -> Iterator[tuple[T_Orbit, ...]]:
+    if size < 1:
+        raise ValueError("size must be positive")
+    batch: list[T_Orbit] = []
+    for value in values:
+        batch.append(value)
+        if len(batch) == size:
+            yield tuple(batch)
+            batch.clear()
+    if batch:
+        yield tuple(batch)
+
+def rolling_orbit_mean(values: Sequence[float], width: int) -> list[float]:
+    if width < 1:
+        raise ValueError("width must be positive")
+    if width > len(values):
+        return []
+    total = sum(values[:width])
+    result = [total / width]
+    for entering, leaving in zip(values[width:], values):
+        total += entering - leaving
+        result.append(total / width)
+    return result
+
+def summarize_orbit(rows: Iterable[dict[str, float]]) -> float | None:
+    readings = [row["altitude"] for row in rows if "altitude" in row]
+    return fmean(readings) if readings else None
+
+def test_orbit_windows() -> None:
+    assert list(batched_orbit(range(5), 2)) == [(0, 1), (2, 3), (4,)]
+    assert rolling_orbit_mean([2, 4, 8, 10], 2) == [3.0, 6.0, 9.0]
+    assert summarize_orbit([]) is None
+
+// ===== TypeScript example 3.5 =====
+// Library: a typed event reducer with explicit exhaustive handling.
+type LibraryEvent =
+  | { type: "registered"; id: string; pages: number }
+  | { type: "adjusted"; delta: number }
+  | { type: "archived"; reason: string };
+
+interface LibraryState { id: string | null; total: number; active: boolean; notes: string[]; }
+const emptyLibrary: LibraryState = { id: null, total: 0, active: false, notes: [] };
+
+function reduceLibrary(state: LibraryState, event: LibraryEvent): LibraryState {
+  switch (event.type) {
+    case "registered":
+      if (state.id !== null) throw new Error("volume is already registered");
+      return { id: event.id, total: event.pages, active: true, notes: [] };
+    case "adjusted":
+      if (!state.active) throw new Error("cannot adjust an inactive volume");
+      return { ...state, total: Math.max(0, state.total + event.delta) };
+    case "archived":
+      return { ...state, active: false, notes: [...state.notes, event.reason] };
+    default: {
+      const impossible: never = event;
+      return impossible;
+    }
+  }
+}
+
+function replayLibrary(events: readonly LibraryEvent[]): LibraryState {
+  return events.reduce(reduceLibrary, emptyLibrary);
+}
+
+const libraryState = replayLibrary([
+  { type: "registered", id: "library-17", pages: 8 },
+  { type: "adjusted", delta: -3 },
+  { type: "archived", reason: "completed" },
+]);
+console.assert(libraryState.total === 5);
+console.assert(libraryState.active === false && libraryState.notes[0] === "completed");
+
+# ===== Python example 3.5 =====
+# Library: explicit transitions make invalid workflow changes testable.
+from dataclasses import dataclass
+from enum import Enum, auto
+
+class LibraryStatus(Enum):
+    DRAFT = auto()
+    READY = auto()
+    RUNNING = auto()
+    FINISHED = auto()
+    CANCELLED = auto()
+
+_ALLOWED_LIBRARY = {
+    LibraryStatus.DRAFT: {LibraryStatus.READY, LibraryStatus.CANCELLED},
+    LibraryStatus.READY: {LibraryStatus.RUNNING, LibraryStatus.CANCELLED},
+    LibraryStatus.RUNNING: {LibraryStatus.FINISHED, LibraryStatus.CANCELLED},
+    LibraryStatus.FINISHED: set(),
+    LibraryStatus.CANCELLED: set(),
+}
+
+@dataclass(slots=True)
+class LibraryJob:
+    identifier: str
+    status: LibraryStatus = LibraryStatus.DRAFT
+    revision: int = 0
+
+    def transition(self, target: LibraryStatus) -> None:
+        if target not in _ALLOWED_LIBRARY[self.status]:
+            raise ValueError(f"cannot move {self.status.name} to {target.name}")
+        self.status = target
+        self.revision += 1
+
+def test_library_transitions() -> None:
+    job = LibraryJob("library-job")
+    job.transition(LibraryStatus.READY)
+    job.transition(LibraryStatus.RUNNING)
+    assert job.revision == 2
+    try:
+        job.transition(LibraryStatus.DRAFT)
+    except ValueError as error:
+        assert "cannot move" in str(error)
+    else:
+        raise AssertionError("reverse transition should fail")

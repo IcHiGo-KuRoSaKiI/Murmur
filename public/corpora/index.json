@@ -1,0 +1,47 @@
+[
+  {
+    "id": "sonnets",
+    "title": "Shakespeare's Sonnets",
+    "source": "https://www.gutenberg.org/cache/epub/1041/pg1041.txt",
+    "license": "Public domain (Project Gutenberg text, trademark removed)",
+    "chars": 96203,
+    "vocab": 60,
+    "file": "sonnets.txt"
+  },
+  {
+    "id": "alice",
+    "title": "Alice's Adventures in Wonderland",
+    "source": "https://www.gutenberg.org/cache/epub/11/pg11.txt",
+    "license": "Public domain (Project Gutenberg text, trademark removed)",
+    "chars": 144520,
+    "vocab": 69,
+    "file": "alice.txt"
+  },
+  {
+    "id": "pride-prejudice",
+    "title": "Pride and Prejudice",
+    "source": "https://www.gutenberg.org/cache/epub/1342/pg1342.txt",
+    "license": "Public domain (Project Gutenberg text, trademark removed)",
+    "chars": 252117,
+    "vocab": 80,
+    "file": "pride-prejudice.txt"
+  },
+  {
+    "id": "grimms",
+    "title": "Grimms' Fairy Tales",
+    "source": "https://www.gutenberg.org/cache/epub/2591/pg2591.txt",
+    "license": "Public domain (Project Gutenberg text, trademark removed)",
+    "chars": 250578,
+    "vocab": 63,
+    "file": "grimms.txt"
+  },
+  {
+    "id": "code",
+    "title": "Original TypeScript and Python Snippets",
+    "source": "Authored for Murmur",
+    "license": "MIT",
+    "chars": 89967,
+    "vocab": 90,
+    "file": "code.txt"
+  }
+]

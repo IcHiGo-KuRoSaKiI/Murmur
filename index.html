@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta id="theme-color" name="theme-color" content="#f6f2ea" />
+    <meta name="description" content="Murmur: a tiny GPT that learns to write, trained live on your own device — phones included — while you watch and turn the knobs." />
+    <meta property="og:title" content="Murmur — a tiny GPT that learns in your browser" />
+    <meta property="og:description" content="Pick a text, watch a real GPT train from scratch on your phone, then talk to it and look inside." />
+    <meta property="og:type" content="website" />
+    <script>
+      (() => {
+        try {
+          const t = localStorage.getItem('murmur-theme');
+          if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+          const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) document.querySelector('#theme-color').content = '#15130f';
+        } catch {}
+      })();
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preload" href="/fonts/newsreader-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/ibm-plex-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <title>Murmur — a tiny GPT that learns in your browser</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.notes/
+.DS_Store
+.vercel
+artifacts/
+__pycache__/
