@@ -68,7 +68,124 @@ export type ToWorker =
   | { type: 'bench' }
   /** Serialise the model (config + vocab + weights, fp16) for download; replies 'exported'. */
   | { type: 'export' }
-  | { type: 'import'; data: ArrayBuffer };
+  | { type: 'import'; data: ArrayBuffer }
+  /** One forward pass over `text` recording every intermediate (see ForwardTrace). No training side-effects. */
+  | { type: 'trace'; id: number; text: string }
+  /**
+   * One learning step on `text`, done on a CLONE of the current weights (live model/optimizer untouched):
+   * loss, backward, gradient norms, a plain SGD step of size `lr` (default: the current learningRate knob),
+   * and the loss again. See LearnTrace.
+   */
+  | { type: 'learnTrace'; id: number; text: string; lr?: number };
+
+// ------------------------------------------------------ "how it works" traces
+
+/** A matrix as one Float32Array per row (row = character position). Rows of one matrix share a buffer. */
+export type Rows = Float32Array[];
+
+export interface HeadTrace {
+  /** Query / key / value vectors, T rows × headDim. */
+  q: Rows; k: Rows; v: Rows;
+  /** Raw attention scores q·kᵀ/√headDim, T × T. Masked (future, col > row) entries are NaN. */
+  scores: Rows;
+  /** softmax(scores) row-wise, T × T; future entries are exactly 0; each row sums to 1. */
+  attn: Rows;
+  /** attn·v, T × headDim — the head's output as the model used it (all zeros when `ablated`). */
+  out: Rows;
+  ablated: boolean;
+}
+
+export interface LayerTrace {
+  /** LayerNorm 1 of the incoming residual stream x, T × d. */
+  ln1: Rows;
+  heads: HeadTrace[];
+  /** Concatenated head outputs through the output projection (Wo, bias), T × d. */
+  attnProj: Rows;
+  /** x + attnProj, T × d. */
+  resid1: Rows;
+  /** LayerNorm 2 of resid1, T × d. */
+  ln2: Rows;
+  /** MLP hidden layer before GELU (W1·ln2 + b1), T × 4d. */
+  mlpPre: Rows;
+  /** GELU(mlpPre), T × 4d. */
+  mlpAct: Rows;
+  /** Second MLP matrix output (W2·mlpAct + b2), T × d. */
+  mlpOut: Rows;
+  /** resid1 + mlpOut — this layer's output / the next layer's x, T × d. */
+  resid2: Rows;
+}
+
+export interface ForwardTrace {
+  config: ModelConfig;
+  /** Characters actually used: unknown chars dropped, truncated to min(ctx, 32). */
+  tokens: string[];
+  ids: number[];
+  /** Token embedding row per position (tied with the LM head), T × d. */
+  tokEmb: Rows;
+  /** Position embedding row per position, T × d. */
+  posEmb: Rows;
+  /** tokEmb + posEmb — the residual stream entering layer 0, T × d. */
+  x0: Rows;
+  layers: LayerTrace[];
+  /** Final LayerNorm, T × d. */
+  lnf: Rows;
+  /** Logits and softmax probabilities at the LAST position (length vocabSize). */
+  logits: Float32Array;
+  probs: Float32Array;
+  /** Top 12 next characters after the last position, and the remaining mass. */
+  top: { char: string; p: number }[];
+  rest: number;
+  /** nextProb[t] = probability the model gave to tokens[t+1] after seeing tokens[0..t]; length T−1. */
+  nextProb: number[];
+  /** Mean −log(nextProb), or null when T < 2. */
+  loss: number | null;
+}
+
+export interface GradGroup {
+  /** e.g. 'embeddings · token (tied LM head)', 'layer 0 · attention Wq', 'layer 1 · MLP W1', 'final LayerNorm'. */
+  name: string;
+  /** Layer index, or null for the embeddings and the final LayerNorm. */
+  layer: number | null;
+  /** Short part name: 'token embedding', 'position embedding', 'LN1', 'Wq', 'Wk', 'Wv', 'Wo', 'LN2', 'W1', 'W2', 'LNf'. */
+  part: string;
+  /** L2 norm of the gradient over this group's weights AND biases. */
+  norm: number;
+  params: number;
+}
+
+/** A small readable block of one weight matrix: rows = output units, cols = input dims, row-major. */
+export interface WeightSlice {
+  /** e.g. 'layer 0 · head 0 · Wq' or 'layer 0 · MLP W1'. */
+  name: string;
+  rows: number;
+  cols: number;
+  before: Float32Array;
+  grad: Float32Array;
+  /** before − lr · grad. */
+  after: Float32Array;
+}
+
+export interface LearnTrace {
+  /** Characters used (unknown dropped, truncated to ctx). */
+  tokens: string[];
+  /** Plain SGD step size that was applied to the clone. */
+  lr: number;
+  /** lossBefore[t] = −log p(tokens[t+1] | tokens[0..t]) before the step; length T−1. */
+  lossBefore: number[];
+  meanBefore: number;
+  /** Same text, same positions, after the SGD step. */
+  lossAfter: number[];
+  meanAfter: number;
+  /** Gradient norms per parameter group, in forward order (embeddings, layer 0 … L−1, final LN). */
+  groups: GradGroup[];
+  /** Gradient norm of all groups of each layer (length nLayer). */
+  layerNorms: number[];
+  embeddingNorm: number;
+  finalNorm: number;
+  /** Global gradient norm (all parameters). */
+  totalNorm: number;
+  slices: WeightSlice[];
+}
 
 export interface StepStats {
   step: number;
@@ -93,4 +210,6 @@ export type FromWorker =
   | { type: 'evaluate'; id: number; valLoss: number; ablated: [number, number][] }
   | { type: 'bench'; stepsPerSec: Record<SizePreset, number>; recommended: SizePreset }
   | { type: 'exported'; data: ArrayBuffer }
+  | { type: 'trace'; id: number; trace: ForwardTrace }
+  | { type: 'learnTrace'; id: number; trace: LearnTrace }
   | { type: 'error'; message: string };

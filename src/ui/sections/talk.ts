@@ -98,7 +98,7 @@ export function talkSection(store: Store): HTMLElement {
   watchVisible(box, (v) => { visible = v; schedule(); if (v) askProbs(); });
 
   return h('section', { class: 'section', id: 'talk' },
-    h('div', { class: 'section__label' }, '04 · Talk to it'),
+    h('div', { class: 'section__label' }, '05 · Talk to it'),
     h('h2', null, 'One character at a time.'),
     h('p', { class: 'lede' }, COPY.talk.lede),
     h('div', { class: 'split' },

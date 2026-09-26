@@ -15,6 +15,7 @@ import { Rng } from './rng';
 import { Trainer, VAL_SEQS, sanitizeKnobs, type StepResult } from './trainer';
 import { exportModel, importModel } from './serialize';
 import { benchAll } from './bench';
+import { learnTrace, traceBuffers, traceForward } from './explain';
 
 export type Post = (msg: FromWorker, transfer?: Transferable[]) => void;
 
@@ -159,6 +160,19 @@ export class EngineHost {
         const tr = this.need();
         if (!tr.canTrain) throw new Error('No validation text for this model: send init.');
         this.post({ type: 'evaluate', id: msg.id, valLoss: tr.evaluate(), ablated: tr.model.ablatedHeads() });
+        return;
+      }
+      case 'trace': {
+        const tr = this.need();
+        const trace = traceForward(tr.model, tr.tok, String(msg.text ?? ''));
+        this.post({ type: 'trace', id: msg.id, trace }, traceBuffers(trace));
+        return;
+      }
+      case 'learnTrace': {
+        const tr = this.need();
+        const lr = typeof msg.lr === 'number' ? msg.lr : tr.knobs.learningRate;
+        const trace = learnTrace(tr.model, tr.tok, String(msg.text ?? ''), lr);
+        this.post({ type: 'learnTrace', id: msg.id, trace }, traceBuffers(trace));
         return;
       }
       case 'bench': {

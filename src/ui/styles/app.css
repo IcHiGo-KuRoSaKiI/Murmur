@@ -387,7 +387,7 @@ input[type='range'].range--hot::-moz-range-progress { background: transparent; }
 /* ---------------------------------------------------------------- dock */
 .dock { position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translate(-50%, 0); z-index: 20; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 8px; background: var(--paper); border: 1px solid var(--rule-strong); border-radius: 999px; box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.4); font-family: var(--mono); font-size: 12px; max-width: calc(100vw - 24px); transition: transform 300ms var(--ease), opacity 300ms var(--ease); }
 .dock[hidden] { display: none; }
-.dock.is-away { transform: translate(-50%, 120%); opacity: 0; pointer-events: none; }
+.dock.is-away, .dock.is-clear { transform: translate(-50%, 120%); opacity: 0; pointer-events: none; }
 .dock .btn { border-radius: 999px; padding: 8px 12px; min-height: 34px; }
 .dock .d-stat { display: grid; line-height: 1.1; min-width: 52px; }
 .dock .d-stat b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink); }
@@ -400,6 +400,24 @@ input[type='range'].range--hot::-moz-range-progress { background: transparent; }
 .toast.is-error { background: var(--red); }
 
 footer.site-foot { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--rule); font-family: var(--mono); font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px 20px; }
+
+/* --------------------------------------------------------- 4. how it works */
+.player { display: grid; gap: 10px; }
+.step-chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.step-chips .chip { flex: none; }
+.stage-title { font-size: 20px; margin: 2px 0 0; }
+.stage-wrap { position: relative; border: 1px solid var(--rule-strong); background: var(--paper); border-radius: 8px; overflow: hidden; height: 340px; }
+@media (min-width: 900px) { .stage-wrap { height: 420px; } }
+.stage { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stage-caption { font-family: var(--serif); font-size: 16.5px; line-height: 1.45; color: var(--ink); min-height: 4.4em; margin: 0; }
+.stage-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.stage-controls input[type='range'] { flex: 1 1 140px; }
+.how-controls { display: grid; gap: 12px; }
+.pos-chips .chip { min-width: 30px; justify-content: center; font-size: 13px; padding: 4px 6px; }
+.chapters { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--mono); font-size: 12px; padding: 14px 0 0; }
+.chapters a { color: var(--ink-2); text-decoration: none; border-bottom: 1px solid var(--rule-strong); padding-bottom: 1px; }
+.chapters a:hover { color: var(--ink); border-color: var(--ink); }
+.chapters b { color: var(--muted); font-weight: 500; margin-right: 4px; }
 
 /* --------------------------------------------------------- saved sessions */
 .session-banner {

@@ -186,7 +186,7 @@ export function insideSection(store: Store): HTMLElement {
   watchVisible(map.el, (v) => { mapVisible = v; if (v) void fetchMap(); schedule(); });
 
   return h('section', { class: 'section', id: 'inside' },
-    h('div', { class: 'section__label' }, '05 · Look inside'),
+    h('div', { class: 'section__label' }, '06 · Look inside'),
     h('h2', null, 'Where it looks, what it thinks a letter is, and what each part is for.'),
     h('div', { class: 'split' },
       h('div', { class: 'prose' },

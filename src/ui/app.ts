@@ -4,6 +4,7 @@ import { loadIndex } from './corpora';
 import { h, rafThrottle } from './dom';
 import { fmtInt, fmtLoss, fmtRate } from './format';
 import { aboutSection } from './sections/about';
+import { howSection } from './sections/how';
 import { insideSection } from './sections/inside';
 import { learnSection } from './sections/learn';
 import { pickSection } from './sections/pick';
@@ -73,7 +74,11 @@ export function mountApp(root: HTMLElement, store: Store): void {
   const hero = h('div', { class: 'hero' },
     h('h1', null, 'A tiny GPT that ', h('em', null, 'learns to write'), ', right here, while you watch.'),
     h('p', null, COPY.hero.lede),
-    h('div', { class: 'honest' }, ...COPY.hero.honest.map((t) => h('span', null, t))));
+    h('div', { class: 'honest' }, ...COPY.hero.honest.map((t) => h('span', null, t))),
+    h('nav', { class: 'chapters', 'aria-label': 'Chapters' },
+      ...([['pick', '01', 'Pick a text'], ['tokens', '02', 'Letters become numbers'], ['learn', '03', 'Watch it learn'], ['how', '04', 'How it actually works'],
+        ['talk', '05', 'Talk to it'], ['inside', '06', 'Look inside'], ['about', '07', 'What’s real']] as const)
+        .map(([id, n, t]) => h('a', { href: '#' + id }, h('b', null, n), t))));
 
   // dock: sticky training control while you scroll
   const dPlay = h('button', { class: 'btn btn--primary btn--sm', type: 'button' }, 'Train');
@@ -102,11 +107,39 @@ export function mountApp(root: HTMLElement, store: Store): void {
 
   root.appendChild(h('div', { class: 'site' },
     masthead, sessionBanner, hero,
-    pickSection(store), tokensSection(store), learnSection(store), talkSection(store), insideSection(store), aboutSection(store),
+    pickSection(store), tokensSection(store), learnSection(store), howSection(store), talkSection(store), insideSection(store), aboutSection(store),
     h('footer', { class: 'site-foot' }, h('span', null, 'Murmur · Vedansh Kumar'), h('span', null, 'engine: llm.c port, MIT'), h('span', null, 'runs entirely on your device'), h('a', { href: '#your-data' }, 'your data')),
   ));
   root.appendChild(dock);
   root.appendChild(toast);
+
+  // Keep the floating dock clear of whichever controls are currently beneath it.
+  // Use the dock's resting footprint rather than its transformed rectangle so the
+  // check remains stable while the dock moves out of the way.
+  const interactive = 'section button, section input:not([type="hidden"]), section textarea, section select, section a[href], section [role="button"]';
+  const syncDockClearance = rafThrottle(() => {
+    const dockStyle = getComputedStyle(dock);
+    const dockWidth = dock.offsetWidth;
+    const dockHeight = dock.offsetHeight;
+    const dockBottom = Number.parseFloat(dockStyle.bottom) || 12;
+    const gap = 8;
+    const left = (window.innerWidth - dockWidth) / 2 - gap;
+    const right = left + dockWidth + gap * 2;
+    const top = window.innerHeight - dockBottom - dockHeight - gap;
+    const bottom = window.innerHeight - dockBottom + gap;
+    const obscuresControl = [...root.querySelectorAll<HTMLElement>(interactive)].some((control) => {
+      if (control.matches(':disabled') || control.hidden) return false;
+      const rect = control.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.right > left && rect.left < right && rect.bottom > top && rect.top < bottom;
+    });
+    dock.classList.toggle('is-clear', obscuresControl);
+  });
+  window.addEventListener('scroll', syncDockClearance, { passive: true });
+  window.addEventListener('resize', syncDockClearance);
+  new ResizeObserver(syncDockClearance).observe(root);
+  new ResizeObserver(syncDockClearance).observe(dock);
+  store.on('ready', syncDockClearance);
+  syncDockClearance();
 
   void store.initializeSessionStorage();
 

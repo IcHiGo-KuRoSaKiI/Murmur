@@ -36,6 +36,15 @@ export const COPY = {
     ],
     tape: 'Every few dozen steps I ask the model to write 120 characters from nothing, with a fixed random seed. This is the same question asked over and over, as it learns. Scrub through it.',
   },
+  how: {
+    lede: 'The chart shows that it learns. This chapter shows how: one character going through the model, step by step, and then one nudge of the weights — all read from the model on your device.',
+    body: [
+      'I built this because “it’s a neural network” explains nothing. Eleven screens, one idea each. Press Play, or step through with Next; drag the slider to scrub any screen. Every number is live: pick a different character, layer or head and the screens redraw.',
+      'The first seven screens follow one character forward: a neuron, the letter table, self-attention taken slowly (compare, share, blend, four heads), and the whole block with its residual stream, ending in a probability for the next character.',
+      'The last four are the learning: surprise as a number, the gradient flowing backwards, the actual weights before and after one nudge, and the same sentence measured again. That is the loop you watched on the chart, seen once, from the inside.',
+    ],
+    honest: 'What’s real: every vector, score, share, activation, probability and gradient here comes from the weights training above (or a copy of them for the learning screens). The learning screens use a plain SGD step much bigger than the training loop’s own so the change is visible; the loop itself uses AdamW with a step of 0.001 on random batches. When no model exists yet, a tiny stand-in with made-up weights runs the same arithmetic and says so.',
+  },
   talk: {
     lede: 'Generation is prediction on repeat: feed the prompt, take the distribution over the next character, pick one, append it, feed it back in.',
     temperature: 'Temperature scales the scores before they become probabilities. Low (0.2) always takes the favourite: safe, repetitive. High (1.5) flattens the odds: surprising, then nonsense. 0.8 is a good middle.',

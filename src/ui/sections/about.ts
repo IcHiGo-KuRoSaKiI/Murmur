@@ -93,7 +93,7 @@ export function aboutSection(store: Store): HTMLElement {
 
   const tagClass = { real: 't-real', simplified: 't-simple', tiny: 't-tiny' } as const;
   return h('section', { class: 'section', id: 'about' },
-    h('div', { class: 'section__label' }, '06 · What’s real'),
+    h('div', { class: 'section__label' }, '07 · What’s real'),
     h('h2', null, 'Real, simplified, tiny.'),
     h('p', { class: 'lede' }, 'I would rather you know exactly what you are looking at.'),
     h('div', { class: 'split' },

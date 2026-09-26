@@ -5,3 +5,4 @@ dist/
 .vercel
 artifacts/
 __pycache__/
+.local/

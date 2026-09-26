@@ -3,7 +3,7 @@
  * (src/engine/types.ts) in promises for request/response pairs and a small
  * event emitter for the stream of steps and snapshots.
  */
-import type { FromWorker, LiveKnobs, ModelConfig, SampleSettings, SizePreset, StepStats, ToWorker } from '../engine/types';
+import type { ForwardTrace, FromWorker, LearnTrace, LiveKnobs, ModelConfig, SampleSettings, SizePreset, StepStats, ToWorker } from '../engine/types';
 
 export interface WorkerLike {
   postMessage(msg: ToWorker, transfer?: Transferable[]): void;
@@ -93,13 +93,16 @@ export class EngineClient {
         for (const k of ['ready', 'bench', 'exported'] as const) { this.waiting[k]?.forEach((p) => p.reject(err)); this.waiting[k] = []; }
         return;
       }
-      case 'sample': case 'probs': case 'attention': case 'embeddings': case 'evaluate': {
-        const p = this.pending.get(msg.id);
+      default: {
+        // every other reply carries the request id (sample, probs, attention, embeddings, evaluate, trace, learnTrace…)
+        const any = msg as { type: string; id?: number } & Record<string, unknown>;
+        if (typeof any.id !== 'number') return;
+        const p = this.pending.get(any.id);
         if (!p) return; // stale (superseded) request
-        this.pending.delete(msg.id);
-        if (msg.type === 'sample') { p.resolve(msg.text); return; }
+        this.pending.delete(any.id);
+        if (any.type === 'sample') { p.resolve(any.text); return; }
         const rest: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(msg)) if (k !== 'type' && k !== 'id') rest[k] = v;
+        for (const [k, v] of Object.entries(any)) if (k !== 'type' && k !== 'id') rest[k] = v;
         p.resolve(rest);
         return;
       }
@@ -128,6 +131,20 @@ export class EngineClient {
     return this.request('embeddings', (id) => ({ type: 'embeddings', id }));
   }
   ablate(layer: number, head: number, off: boolean): void { this.post({ type: 'ablate', layer, head, off }); }
+  /**
+   * Full forward-pass trace of `text` (embeddings, per-layer/head q, k, v, scores, softmax, MLP activations, residuals,
+   * final probabilities). The raw shape is the engine's; src/ui/how/adapter.ts turns it into the chapter's view model.
+   */
+  trace(text: string): Promise<{ trace: ForwardTrace }> {
+    return this.request('trace', (id) => ({ type: 'trace', id, text }));
+  }
+  /**
+   * One plain SGD step of size `lr` on a CLONE of the weights (the live model is untouched): per-position loss before and
+   * after, gradient norms per group, and readable weight slices before / gradient / after.
+   */
+  learnTrace(text: string, lr?: number): Promise<{ trace: LearnTrace }> {
+    return this.request('learnTrace', (id) => ({ type: 'learnTrace', id, text, lr }));
+  }
   evaluate(): Promise<EvaluateResult> {
     return this.request('evaluate', (id) => ({ type: 'evaluate', id }));
   }
