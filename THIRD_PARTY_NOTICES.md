@@ -29,3 +29,18 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Fonts
+
+`public/fonts/` contains Newsreader and IBM Plex Mono, both under the SIL Open
+Font License 1.1. Their licences are next to them:
+`public/fonts/LICENSE-newsreader.txt` and `public/fonts/LICENSE-ibm-plex-mono.txt`.
+
+## Texts
+
+`sonnets.txt`, `alice.txt`, `pride-prejudice.txt` and `grimms.txt` in
+`public/corpora/` are cleaned copies of public-domain books from
+[Project Gutenberg](https://www.gutenberg.org/), with the Project Gutenberg
+header, footer and trademark removed. *Pride and Prejudice* and *Grimms' Fairy
+Tales* are excerpts of about 250 KB. The source address of each one is in
+`public/corpora/index.json`. `code.txt` was written for Murmur and is MIT.

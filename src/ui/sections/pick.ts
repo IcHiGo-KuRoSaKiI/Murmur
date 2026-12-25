@@ -82,7 +82,7 @@ export function pickSection(store: Store): HTMLElement {
   function renderSeg(): void {
     clear(seg);
     for (const p of PRESETS) {
-      const b = h('button', { type: 'button', 'aria-pressed': String(store.state.preset === p) }, p, ' ', h('span', { class: 'hint' }, `· ${p === 'S' ? '50k' : p === 'M' ? '105k' : '450k'}`));
+      const b = h('button', { type: 'button', 'aria-pressed': String(store.state.preset === p) }, p, ' ', h('span', { class: 'hint' }, `· ${p === 'S' ? '61k' : p === 'M' ? '108k' : '466k'}`));
       b.addEventListener('click', () => store.setPreset(p, true));
       seg.appendChild(b);
     }

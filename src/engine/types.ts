@@ -26,9 +26,9 @@ export interface ModelConfig {
 /** Size presets; the worker's benchmark recommends one per device. */
 export type SizePreset = 'S' | 'M' | 'L';
 export const SIZE_PRESETS: Record<SizePreset, Omit<ModelConfig, 'vocabSize'>> = {
-  S: { nLayer: 2, nHead: 4, dModel: 48, ctx: 32 },   // ~50k params  — any phone
-  M: { nLayer: 2, nHead: 4, dModel: 64, ctx: 64 },   // ~105k params — mid-range phone
-  L: { nLayer: 4, nHead: 4, dModel: 96, ctx: 128 },  // ~450k params — laptops
+  S: { nLayer: 2, nHead: 4, dModel: 48, ctx: 32 },   // ~61k params  — any phone
+  M: { nLayer: 2, nHead: 4, dModel: 64, ctx: 64 },   // ~108k params — mid-range phone
+  L: { nLayer: 4, nHead: 4, dModel: 96, ctx: 128 },  // ~466k params — laptops
 };
 
 /** Knobs that can change WHILE training runs. */

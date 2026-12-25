@@ -14,5 +14,12 @@
     "tsx": "^4.20.0",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"
+  },
+  "license": "MIT",
+  "author": "IcHiGo-KuRoSaKiI",
+  "homepage": "https://murmur-liard-nine.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IcHiGo-KuRoSaKiI/Murmur.git"
   }
 }

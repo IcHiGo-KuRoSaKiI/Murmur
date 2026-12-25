@@ -4,16 +4,16 @@ export const COPY = {
   hero: {
     title: 'A tiny GPT that learns to write, right here, while you watch.',
     lede: 'Pick a text. A real transformer trains from scratch on your device — phone included — and you can turn the knobs while it does. Then talk to it and look inside its head.',
-    honest: ['real GPT-2 architecture', 'real gradients', 'trained on your CPU', 'tiny: ~50k–450k weights', 'one character at a time'],
+    honest: ['real GPT-2 architecture', 'real gradients', 'trained on your CPU', 'tiny: ~60k–470k weights', 'one character at a time'],
   },
   pick: {
     lede: 'The model only ever sees the text you give it. Nothing is pre-trained. Shorter, more repetitive texts look like something sooner.',
     own: 'Paste anything: a chapter, your notes, song lyrics, a log file. Around 20,000 characters is enough for a fun run; more is better.',
     device: 'Before building, I time a few training steps of each size on your device and pick the biggest one that still feels live. You can override me.',
     sizes: {
-      S: 'Small: 2 layers, 48 wide, sees 32 characters. About 50k weights. Runs on any phone.',
-      M: 'Medium: 2 layers, 64 wide, sees 64 characters. About 105k weights. A mid-range phone keeps up.',
-      L: 'Large: 4 layers, 96 wide, sees 128 characters. About 450k weights. Laptops; slow on phones.',
+      S: 'Small: 2 layers, 48 wide, sees 32 characters. About 61k weights. Runs on any phone.',
+      M: 'Medium: 2 layers, 64 wide, sees 64 characters. About 108k weights. A mid-range phone keeps up.',
+      L: 'Large: 4 layers, 96 wide, sees 128 characters. About 466k weights. Laptops; slow on phones.',
     },
   },
   tokens: {
